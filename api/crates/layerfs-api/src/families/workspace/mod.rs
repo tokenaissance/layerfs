@@ -1,7 +1,8 @@
-//! The `workspace` family: 8 calls, one file each (call surface 2.0).
+//! The `workspace` family: 9 calls, one file each (call surface 2.0).
 mod cancel;
 mod changes;
 mod commit;
+mod doctor;
 mod exec;
 mod list;
 mod mount;
@@ -21,5 +22,6 @@ pub(crate) fn calls() -> Calls {
         unmount::CALL,
         status::CALL,
         changes::CALL,
+        doctor::CALL,
     ]
 }

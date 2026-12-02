@@ -125,6 +125,8 @@ function expectedCli(spec) {
   // a secret option is its own flag, read from stdin (`--password-stdin`)
   const flagOf = (o) => (o.name === "on_progress" ? "progress" : o.shell ? o.shell.replace(/^--/, "").replaceAll("-", "_") : o.name);
   const options = spec.options.filter((o) => o.kind !== FUNCTION || o.name === "on_progress").map(flagOf);
+  // a doctor's `--fail-on` is the command's own switch, not a table option
+  if (spec.call === "doctor") options.push("fail_on");
   return {
     positionals: spec.args.filter((a) => !piped(a)).map((a) => ({ name: a.name, optional: a.optional })),
     options,

@@ -4,6 +4,7 @@ mod root;
 mod sandbox;
 mod targets;
 mod unreadable_record;
+mod workspace;
 
 #[path = "../support/env.rs"]
 mod env;

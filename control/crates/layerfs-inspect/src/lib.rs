@@ -19,8 +19,8 @@ pub use layerfs_project::store::{
 pub use layerfs_project::{InitCounters, InitCounts, InitStep, ProjectError, SourceRefusal};
 pub use layerfs_store_service::methods::call;
 
-// The six doctors (call surface 2.0): `home`, `machine`, `store`,
-// `project`, `sandbox` and `backup doctor` answer one report ([`report`])
+// The seven doctors (call surface 2.0): `home`, `machine`, `store`,
+// `project`, `sandbox`, `workspace` and `backup doctor` answer one report ([`report`])
 // made by one runner ([`frame`]) over each kind's checks ([`kinds`]). A
 // doctor changes nothing and starts no machine. It waits for no lock: the
 // only locks it takes are the host worker's startup lock and `worker.lock`,

@@ -142,7 +142,7 @@ asyncio.run(main())
 
 See [`project.export`](../../architecture/api/sdk/project.md#projectexport)
 for destination validation, fidelity, routing, refusal codes and result fields.
-The table has 86 calls, nine in the `project` family.
+The table has 87 calls, nine in the `project` family and nine in the `workspace` family.
 
 ```js
 // /exports exists; the destination is absent or empty on this host.
@@ -188,7 +188,7 @@ destination before deciding on another attempt.
 
 | Option | Calls | Called with |
 | --- | --- | --- |
-| `on_progress` | the 19 calls whose row says progress: `project.init`, `project.export`, `sandbox.create`, `sandbox.remove`, `workspace.exec`, `machine.load_image`, `machine.start`, `machine.stop`, `machine.create`, `machine.remove`, `store.move`, `store.compact`, `backup.create`, `backup.restore`, and the doctors `home.doctor`, `project.doctor`, `sandbox.doctor`, `machine.doctor`, `store.doctor` | each event, `{ phase, done, total }` (an object or dict); a doctor adds `node` (the finished thing's tree node); `workspace.exec` sends one `{ phase: "start", done: 0, total: 1, exec }` before the command starts |
+| `on_progress` | the 21 calls whose row says progress: `project.init`, `project.export`, `sandbox.create`, `sandbox.remove`, `workspace.exec`, `machine.load_image`, `machine.start`, `machine.stop`, `machine.create`, `machine.remove`, `store.move`, `store.compact`, `store.upgrade`, `store.doctor`, `workspace.doctor`, `backup.create`, `backup.restore`, and the doctors `home.doctor`, `project.doctor`, `sandbox.doctor`, `machine.doctor` | each event, `{ phase, done, total }` (an object or dict); a doctor adds `node` (the finished thing's tree node); `workspace.exec` sends one `{ phase: "start", done: 0, total: 1, exec }` before the command starts |
 | `stdout`, `stderr` | `workspace.exec` | the command's output, piece by piece: a string when the piece is UTF-8, else a `Buffer` (Node) or `bytes` (Python) |
 
 There is one progress stream and no job registry (O22). Another process

@@ -9,8 +9,8 @@ one file per call under its family in
 help, and the Node and Python functions are all built from that table, so
 the three front ends take the same arguments.
 
-There are 86 calls in ten families: `home` 6, `project` 9, `branch` 6,
-`commit` 3, `file` 14, `sandbox` 7, `workspace` 8, `machine` 14, `store` 13
+There are 87 calls in ten families: `home` 6, `project` 9, `branch` 6,
+`commit` 3, `file` 14, `sandbox` 7, `workspace` 9, `machine` 14, `store` 13
 and `backup` 6. `layerfs help` lists them, `layerfs help <family> [<call>]`
 prints one family or one call, and `layerfs help --json` prints the whole
 table (each call's arguments and the form of its answer). Outside the table
@@ -57,7 +57,7 @@ works with, and the MCP server's default `work` profile lists only them:
 `branch.fork`, `commit.list`, `commit.diff`, `file.read`, `file.list`,
 `file.glob`, `file.grep`, `file.write`, `file.edit`, `file.rm`, `file.mv`,
 `sandbox.create`, `workspace.list`, `workspace.exec`, `workspace.cancel`,
-`workspace.commit` and `workspace.status`. The other 68 are `full`: the MCP
+`workspace.commit` and `workspace.status`. The other 70 are `full`: the MCP
 `admin` profile lists them with the 17. Every call is in the shell, Node
 and Python; an MCP tool is named `<family>_<call>` (`workspace_exec`). Nine `quiet` calls write no line to the home's call log:
 `home.get`, `home.log`, `home.clear_log`, `home.move`, `sandbox.files`, `sandbox.log`,
@@ -2007,7 +2007,7 @@ See [backups](machines-and-stores.md#backups).
 
 ## The doctors
 
-Six table calls check one thing each and change nothing: they take no
+Seven table calls check one thing each and change nothing: they take no
 lock, write no record, remove no stale lease and start no machine.
 
 For how to read a report and run a fix, see [the doctors, for users](doctor.md).
@@ -2018,6 +2018,7 @@ layerfs machine doctor <machine>    # the machine, then each Store and Sandbox o
 layerfs store doctor <store> [--machine M]   # the Store, then each of its projects
 layerfs project doctor <project> [--full]   # the project's record (its manifests decode) against its Store's own list; --full reads its data
 layerfs sandbox doctor <sandbox>    # the Sandbox: record, runtime, daemon; then each of its Workspaces
+layerfs workspace doctor <workspace> # one Workspace: its mount and activity in its Sandbox's daemon
 layerfs backup doctor <bucket> [--full]               # the bucket's record and reach; --full writes and reads one object
 ```
 
@@ -2061,11 +2062,13 @@ every check was made and nothing was found; otherwise `findings` and
   The Full check of `project doctor` (and of `backup doctor`, which sends
   none today) may also send `{ phase: "data", done, total }` events, with
   no `node`, while it reads.
-- A Workspace has no doctor of its own: `sandbox doctor` checks each of
-  the Sandbox's daemons (records layout 4; with several, each message
-  names its Store), reads each one's list once and gives each Workspace it lists or the home records one node,
-  `<sandbox>:<name>`, with `workspace.mounted` and `workspace.activity`; a
-  failed or uncertain one is an error fixed by `layerfs workspace unmount
+- `sandbox.doctor` checks each of the Sandbox's daemons (records layout 4;
+  with several, each message names its Store), reads each one's list once
+  and gives each Workspace it lists or the home records one node,
+  `<sandbox>:<name>`, with `workspace.mounted` and `workspace.activity`;
+  `workspace.doctor` gives one Workspace that same node without the
+  Sandbox's checks; a failed or uncertain one is an error fixed by
+  `layerfs workspace unmount
   <workspace> --discard --force`. A daemon that is not ready leaves its
   Workspaces `not_checked`, blocked by the Sandbox (or its machine's
   worker), and none is tried.

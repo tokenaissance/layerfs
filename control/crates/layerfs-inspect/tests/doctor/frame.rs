@@ -156,6 +156,7 @@ fn locate(_: &Path, thing: &Thing) -> Result<Located, SdkRefusal> {
         state: State::Ready,
         blocked: None,
         children,
+        thing: None,
     })
 }
 
@@ -386,6 +387,7 @@ fn a_notice_is_a_finding_and_a_clean_report_is_ok() {
                 state: State::Ready,
                 blocked: None,
                 children: Vec::new(),
+                thing: None,
             })
         },
     };

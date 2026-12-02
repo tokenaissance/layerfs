@@ -4,7 +4,7 @@
 
 This page covers the home's records check (`home.records`, which
 `home.doctor` makes: the scan and the record checks), where LayerFS removes what interrupted operations
-left on disk, and the report all six doctors answer, within
+left on disk, and the report all seven doctors answer, within
 [Doctor](README.md).
 
 | | |
@@ -159,7 +159,8 @@ verdict ([`host_identity.rs`](../../../../control/crates/layerfs-control/src/doc
 
 Worker reach and Sandbox daemon reach are not records checks: a machine's
 worker is `machine.doctor`'s (`machine.worker.*`), a Sandbox's daemon
-`sandbox.doctor`'s (`sandbox.daemon_*`), and disk room `home.capacity` and
+`sandbox.doctor`'s (`sandbox.daemon_*`), a Workspace's mount and activity
+`workspace.doctor`'s (`workspace.*`), and disk room `home.capacity` and
 `machine.capacity` ([Doctor](README.md)).
 
 ## Leftovers
@@ -216,7 +217,7 @@ be gone.
 
 ## Related
 
-- [Doctor](README.md): the six doctors, each kind's checks, invariants and limits
+- [Doctor](README.md): the seven doctors, each kind's checks, invariants and limits
 - [Home](../home/README.md): the records, modes, intents and leases the scan reads
 - [Stores and projects](../stores-and-projects/README.md): placement, leases and transfers
 - [Workers and reach](../machines/workers-and-reach.md): the hello frame

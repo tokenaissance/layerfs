@@ -1,5 +1,5 @@
 """The doctors over the real native module (call surface 2.0):
-``home.doctor()`` and its five siblings are table calls that report and
+``home.doctor()`` and its six siblings are table calls that report and
 change nothing; ``home.leftovers()`` and ``home.prune()`` are gone (spec
 v20: LayerFS removes leftovers itself).
 
@@ -28,11 +28,11 @@ class Close(unittest.TestCase):
 
 
 class Doctor(unittest.TestCase):
-    def test_the_six_doctors_are_table_calls(self):
+    def test_the_seven_doctors_are_table_calls(self):
         names = sorted(f"{spec['family']}.{spec['call']}" for spec in layerfs.TABLE if spec["call"] == "doctor")
         self.assertEqual(
             names,
-            ["backup.doctor", "home.doctor", "machine.doctor", "project.doctor", "sandbox.doctor", "store.doctor"],
+            ["backup.doctor", "home.doctor", "machine.doctor", "project.doctor", "sandbox.doctor", "store.doctor", "workspace.doctor"],
         )
 
     def test_a_home_not_made_yet_is_reported_and_stays_absent(self):

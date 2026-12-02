@@ -154,7 +154,7 @@ $ layerfs sandbox get sim-1          # its Workspaces are not listed
           <tr><td class="call">sandbox</td><td class="plain">Workspaces</td><td class="plain">record, runtime, daemon; then each Workspace (mounted, activity)</td><td class="plain">—</td></tr>
           <tr><td class="call">project</td><td class="plain">nothing</td><td class="plain">its record against the Store's own list</td><td class="plain">also reads everything reachable from the head of each of its Branches (<code>project doctor --full</code>)</td></tr>
           <tr><td class="call">bucket</td><td class="plain">nothing</td><td class="plain">configuration, transport, list; never whether a Store's backup is behind, which the Store's doctor reports</td><td class="plain">also writes a small object and removes it (<code>backup doctor --full</code>)</td></tr>
-          <tr><td class="call">Workspace</td><td class="plain">nothing</td><td class="plain">no doctor of its own; its Sandbox checks it</td><td class="plain">—</td></tr>
+          <tr><td class="call">Workspace</td><td class="plain">nothing</td><td class="plain">its mount and its activity in its Sandbox's daemon</td><td class="plain">—</td></tr>
         </tbody>
       </table></div>
 
@@ -169,7 +169,7 @@ $ layerfs sandbox get sim-1          # its Workspaces are not listed
                     <ul><li><span class="node"><b>project</b><code>project doctor</code><i>its record</i><em>Full check reads its data</em></span></li></ul>
                   </li>
                   <li><span class="node"><b>Sandbox</b><code>sandbox doctor</code><i>itself, its daemon, then its Workspaces</i></span>
-                    <ul><li><span class="node"><b>Workspace</b><i>no doctor of its own</i></span></li></ul>
+                    <ul><li><span class="node"><b>Workspace</b><code>workspace doctor</code><i>its mount and its activity</i></span></li></ul>
                   </li>
                 </ul>
               </li>
@@ -214,7 +214,7 @@ $ layerfs sandbox get sim-1          # its Workspaces are not listed
       </div>
 
       <h3>The report</h3>
-      <p>The six doctors answer one shape. A thing's status, and the whole answer's, is one of <!--STATUSES-->. One check's outcome is one of <!--OUTCOMES-->.</p>
+      <p>The seven doctors answer one shape. A thing's status, and the whole answer's, is one of <!--STATUSES-->. One check's outcome is one of <!--OUTCOMES-->.</p>
       <!--DOCTOR_KEYS-->
       <div class="exs">
         <div><span class="mock-cap">Clean, and a failed parent</span>
@@ -231,7 +231,7 @@ $ layerfs sandbox get sim-1          # its Workspaces are not listed
       <p>Each kind of thing has one closed, ordered list of checks, owned by that kind's doctor row and collected into <code>calls.json</code> as <code>doctor.checks</code>. A parent's shallow check of a child runs exactly that kind's list without the entries marked Full check only. Every check id in a report is from these lists.</p>
       <!--DOCTOR_CHECKS-->
       <div class="rules">
-        <div class="rule"><div class="k">Six doctors, one shape</div><div class="d"><span><code>home.doctor</code>, <code>machine.doctor</code>, <code>store.doctor</code>, <code>project.doctor</code>, <code>sandbox.doctor</code>, <code>backup.doctor</code>. A Workspace has no doctor of its own: <code>sandbox doctor</code> checks it from the daemon's list. Today the whole-home sweep and the per-target checks answer two different reports, and rate the same outdated worker as a warning in one and an error in the other.</span></div></div>
+        <div class="rule"><div class="k">Seven doctors, one shape</div><div class="d"><span><code>home.doctor</code>, <code>machine.doctor</code>, <code>store.doctor</code>, <code>project.doctor</code>, <code>sandbox.doctor</code>, <code>workspace.doctor</code>, <code>backup.doctor</code>. Today the whole-home sweep and the per-target checks answer two different reports, and rate the same outdated worker as a warning in one and an error in the other.</span></div></div>
         <div class="rule"><div class="k">Depth</div><div class="d"><span>A doctor checks its own thing, then gives a shallow check to each thing directly on it; a project and a bucket also have a Full check, <code>project doctor --full</code> and <code>backup doctor --full</code>. There is no other depth and no option for it. <code>--with</code> never changes what a doctor checks.</span></div></div>
         <div class="rule"><div class="k">Short form</div><div class="d"><span><code>{"ok":true}</code> only when every check was made and nothing was found. Otherwise <code>findings</code> and <code>not_checked</code>, each present only when it has entries. A notice is a finding, so an answer with only a notice has no <code>ok</code>.</span></div></div>
         <div class="rule"><div class="k">Severity</div><div class="d"><span><code>error</code>: the thing does not work until it is fixed. <code>warning</code>: it works and something is wrong (a disk nearly full, a backup behind). <code>notice</code>: a normal state worth saying, which blocks nothing. A check's outcome is <code>pass</code>, its finding's severity, or <code>not_checked</code>. A thing's status is <code>ok</code> when every check passed, else the worst outcome among them; the answer's status is the worst thing in it.</span></div></div>
@@ -263,7 +263,7 @@ $ layerfs sandbox get sim-1          # its Workspaces are not listed
         <li><b>Home chip:</b> this install as one chip with its own Check. Clicking it opens its checks.</li>
         <li><b>Tabs per kind:</b> Machines, Stores, Projects, Sandboxes, Backups, each with a count and a mark. A mark counts only trouble that starts in that tab. The mark's slot is reserved, so the bar does not shift.</li>
         <li><b>Every row is a folder.</b> Closed, it shows what it has: "4 Stores · 1 Sandbox" on a machine, "2 projects" on a Store. Opened, it lists those things, and each opens the same way, down to projects and Workspaces. Going deeper is opening a folder, not an option.</li>
-        <li><b>Buttons on every row:</b> Check where the thing has a doctor, and Full check beside it on a project and a bucket. A Workspace has none. While a call runs its buttons stay in place, disabled and marked busy, and the column keeps its width, so focus is kept and nothing jumps.</li>
+        <li><b>Buttons on every row:</b> Check where the thing has a doctor, and Full check beside it on a project and a bucket. While a call runs its buttons stay in place, disabled and marked busy, and the column keeps its width, so focus is kept and nothing jumps.</li>
         <li><b>Marks land per finished thing.</b> Each row shows one small mark per check. A row's marks land together when the progress event for its thing arrives, never one by one. A failed mark differs by shape as well as colour, there is one hollow mark for "not checked", and the mark group is one focusable signal whose accessible name says the state.</li>
         <li><b>Full check</b> shows a spinner and the elapsed time, with Stop. No percentage: the walk does not know its total. Stop ends the call; it wrote nothing to the Store, so the row returns to its last result.</li>
         <li><b>Check all is disabled</b> while a fix or a Full check runs, and a row's Check, Full check and fix are disabled while Check all runs. Its tip counts the calls it will make: <code>store doctor &lt;store&gt; ×7</code>.</li>
@@ -290,6 +290,7 @@ $ layerfs sandbox get sim-1          # its Workspaces are not listed
           <tr><td class="plain">Check on a machine</td><td class="cli" style="width:auto">layerfs machine doctor &lt;machine&gt;</td></tr>
           <tr><td class="plain">Check on a Store</td><td class="cli" style="width:auto">layerfs store doctor &lt;store&gt;</td></tr>
           <tr><td class="plain">Check on a Sandbox</td><td class="cli" style="width:auto">layerfs sandbox doctor &lt;sandbox&gt;</td></tr>
+          <tr><td class="plain">Check on a Workspace</td><td class="cli" style="width:auto">layerfs workspace doctor &lt;sandbox&gt;:&lt;workspace&gt;</td></tr>
           <tr><td class="plain">Check on a project</td><td class="cli" style="width:auto">layerfs project doctor &lt;project&gt;</td></tr>
           <tr><td class="plain">Full check on a project</td><td class="cli" style="width:auto">layerfs project doctor &lt;project&gt; --full</td></tr>
           <tr><td class="plain">Check on a bucket</td><td class="cli" style="width:auto">layerfs backup doctor &lt;bucket&gt;</td></tr>

@@ -166,7 +166,7 @@ sends the call surface's event `{ progress: { phase, done, total, … } }`
 worker's event as it came, `output(stream, bytes)` sends `{ stream, bytes }`. Events are sent on
 the call's own thread, before it returns.
 
-Twenty calls declare the shared `PROGRESS` option (`on_progress`; CLI
+Twenty-one calls declare the shared `PROGRESS` option (`on_progress`; CLI
 `--progress`) in their entries; `help --json` shows them as `progress: true`.
 `workspace.exec` alone also declares the `stdout` and `stderr` functions. A
 function never crosses into the library:

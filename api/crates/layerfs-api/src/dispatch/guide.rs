@@ -411,6 +411,11 @@ const ARGS: &[(&str, &str, &str)] = &[
         "list only changes under this folder",
     ),
     (
+        "workspace.doctor",
+        "workspace",
+        "a Workspace, written <sandbox>:<name> as `workspace mount` answers, or its 64-hex id",
+    ),
+    (
         "home.init",
         "adopt",
         "write layerfs.json for a home whose data is there but marker is missing; never moves or rewrites the data",
@@ -531,6 +536,16 @@ const ARGS: &[(&str, &str, &str)] = &[
         "store.connect",
         "password",
         "the role's password, read from stdin; needed on a Store's first connect",
+    ),
+    (
+        "store.connect",
+        "auth",
+        "a saved login to use for this Store; this build takes the login on the connect itself",
+    ),
+    (
+        "store.connect",
+        "machine",
+        "the machine whose own address this connect sets; takes no --auth",
     ),
     (
         "store.connect",
@@ -735,6 +750,8 @@ const EXAMPLES: &[(&str, &str)] = &[
     ),
     ("workspace.unmount", "layerfs workspace unmount box:work"),
     ("workspace.status", "layerfs workspace status box:work"),
+    ("workspace.changes", "layerfs workspace changes box:work --limit 10"),
+    ("workspace.doctor", "layerfs workspace doctor box:work"),
     ("machine.list", "layerfs machine list --with live"),
     ("machine.get", "layerfs machine get docker --with live"),
     ("machine.images", "layerfs machine images docker"),

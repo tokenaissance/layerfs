@@ -670,6 +670,16 @@ class WorkspaceFamily:
         log_tag: str | None = None,
     ) -> Result:
         """every uncommitted change of a Workspace, one page at a time"""
+    def doctor(
+        self,
+        workspace: str,
+        *,
+        on_progress: Callable[[Progress], object] = ...,
+        detail: bool | None = None,
+        with_: Sequence[str] | None = None,
+        log_tag: str | None = None,
+    ) -> Result:
+        """check one Workspace: its mount and its activity in its Sandbox's daemon"""
 
 class MachineFamily:
     def list(
@@ -865,6 +875,8 @@ class StoreFamily:
         *,
         user: str | None = None,
         password: Content | None = None,
+        auth: str | None = None,
+        machine: str | None = None,
         synchronous_commit: str | None = None,
         dry_run: bool | None = None,
         detail: bool | None = None,

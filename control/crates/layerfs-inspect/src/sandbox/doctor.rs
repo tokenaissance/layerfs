@@ -35,7 +35,7 @@ pub use remote::worker_diagnose;
 
 /// How the doctor reaches a Sandbox's daemon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Route {
+pub(super) enum Route {
     /// No live check was made.
     None,
     /// Directly from this process: its machine's calls run here.
@@ -48,19 +48,19 @@ enum Route {
 
 /// What one Sandbox's checks observed beyond their rows.
 #[derive(Default)]
-struct Observed {
+pub(super) struct Observed {
     /// What outside it keeps its live checks from being made.
-    waits: Option<BlockedBy>,
+    pub(super) waits: Option<BlockedBy>,
     /// An operation of a running process holds it.
-    busy: bool,
+    pub(super) busy: bool,
     /// What its records say blocks the things on it.
-    gate: Option<BlockedBy>,
+    pub(super) gate: Option<BlockedBy>,
     /// Its machine's worker answered no report this build reads.
-    lost: bool,
+    pub(super) lost: bool,
     /// How its daemon's Workspace list went.
-    listing: Listing,
+    pub(super) listing: Listing,
     /// Its Workspaces.
-    workspaces: Vec<Seen>,
+    pub(super) workspaces: Vec<Seen>,
 }
 
 /// The Sandbox's state from its records and its machine's records: the
@@ -138,7 +138,12 @@ fn on(sandbox: &str, reason: &'static str) -> BlockedBy {
 /// ready: the first live check that failed or gave no verdict, by the
 /// thing at its root. None when its daemon is ready, or when nothing was
 /// tried (its Workspaces then give no verdict either).
-fn gate(checks: &Checks, sandbox: &str, machine: Option<&str>, route: Route) -> Option<BlockedBy> {
+pub(super) fn gate(
+    checks: &Checks,
+    sandbox: &str,
+    machine: Option<&str>,
+    route: Route,
+) -> Option<BlockedBy> {
     if matches!(checks.outcome("sandbox.daemon_ready"), Some(("pass", _))) {
         return None;
     }
@@ -252,9 +257,22 @@ fn diagnose(
         }
         _ => {}
     }
-    let route = if record.daemon().and_then(|d| d.forward()).is_some() {
-        if runtime::forward(home, &record, checks) {
-            local(home, &record, probe.budget, checks, true, seen);
+    let route = route(home, &record, probe.budget, checks, seen);
+    (route, machine)
+}
+
+/// The route to a Sandbox's daemon and its observation: its saved forward,
+/// this computer, else its machine's worker.
+fn route(
+    home: &Path,
+    record: &SandboxRecord,
+    budget: &Budget,
+    checks: &mut Checks,
+    seen: &mut Observed,
+) -> Route {
+    if record.daemon().and_then(|d| d.forward()).is_some() {
+        if runtime::forward(home, record, checks) {
+            local(home, record, budget, checks, true, seen);
         }
         Route::Forward
     } else if layerfs_machine::runs_here(home, record.machine()).unwrap_or(false) {
@@ -262,12 +280,29 @@ fn diagnose(
             "sandbox.route",
             "its daemon runs on this computer and is dialled directly",
         );
-        local(home, &record, probe.budget, checks, false, seen);
+        local(home, record, budget, checks, false, seen);
         Route::Local
     } else {
-        remote::remote(home, &record, probe.budget, checks, seen);
+        remote::remote(home, record, budget, checks, seen);
         Route::Worker
+    }
+}
+
+/// The Sandbox's live checks only, for a caller that already knows what
+/// blocks it (`locate`): its record read, its route and that route's
+/// observation, into the caller's own collector.
+pub(super) fn observe(
+    home: &Path,
+    name: &str,
+    budget: &Budget,
+    checks: &mut Checks,
+    seen: &mut Observed,
+) -> (Route, Option<String>) {
+    let Some(record) = read(home, name, checks) else {
+        return (Route::None, None);
     };
+    let machine = Some(record.machine().to_owned());
+    let route = route(home, &record, budget, checks, seen);
     (route, machine)
 }
 

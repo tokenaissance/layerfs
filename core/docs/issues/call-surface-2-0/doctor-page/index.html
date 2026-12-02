@@ -929,6 +929,7 @@ const COVERS = {
   store: 'The Store, then a quick check of each project in it.',
   project: "Its record against the Store's own list.",
   sandbox: 'The Sandbox and its daemon, then each Workspace.',
+  workspace: "Its mount and activity in its Sandbox's daemon.",
   bucket: 'Configuration, transport and listing.'
 };
 const FULL = {
@@ -941,7 +942,7 @@ function callFor(x) {
   if (x.k === 'store') return 'layerfs store doctor ' + x.n;
   if (x.k === 'sandbox') return 'layerfs sandbox doctor ' + x.n;
   if (x.k === 'project') return 'layerfs project doctor ' + x.n;
-  if (x.k === 'workspace') return 'layerfs sandbox doctor ' + x.sandbox;      // a Workspace has no doctor: its Sandbox checks it
+  if (x.k === 'workspace') return 'layerfs workspace doctor ' + x.n;
   return 'layerfs backup doctor ' + x.n;
 }
 const fullCmd = (x) => callFor(x) + ' --full';
@@ -975,7 +976,7 @@ function sigTip(x, o, fix) {
   if (o.why === 'waiting') return { title: WORD.nc, lines: ['Waiting on ' + o.by.n + '.'] };
   if (o.why === 'could') return { title: 'Could not check', lines: [REASON[o.reason], 'Check runs it again.'], cmds: [callFor(x)] };
   if (o.why === 'parent') return { title: WORD.nc, lines: [o.by.n + ' could not be checked.'] };
-  return { title: WORD.nc, lines: [x.k === 'workspace' ? 'Never checked. Its Sandbox checks it.' : 'Never checked.'] };
+  return { title: WORD.nc, lines: ['Never checked.'] };
 }
 
 /* Why a button cannot be pressed now; null when it can. Nothing is discarded silently:
@@ -1045,7 +1046,7 @@ function view(x, depth) {
     name: depth > 0 && x.k === 'project' ? x.label : x.n,   // under its Store a project is a bare name; alone it is <store>/<project>
     fact: o.st === 'run' || phase[x.key] ? '' : factOf(x, depth, kids),
     inside: insideText ? insideText + ' inside' : '', insideMark: inside.bad ? 'bad' : 'warn',
-    canCheck: x.k !== 'workspace' && !blocked && base.why !== 'stopped-self',
+    canCheck: !blocked && base.why !== 'stopped-self',
     canFull: (x.k === 'project' || x.k === 'bucket') && !blocked,
     ownTrouble: o.st === 'notice' || o.st === 'problem' || (o.st === 'nc' && (o.why === 'could' || o.why === 'stopped-self')) || !!refusal[x.key]
   };

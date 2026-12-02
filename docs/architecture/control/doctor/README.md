@@ -2,9 +2,9 @@
 
 > **Status:** Current architecture guide for LayerFS 2.0.0; maintained with the source.
 
-Six doctors each check one thing in a home (`home.doctor`,
+Seven doctors each check one thing in a home (`home.doctor`,
 `machine.doctor`, `store.doctor`, `project.doctor`, `sandbox.doctor`,
-`backup.doctor`), then each thing directly on it, shallowly, and report what
+`workspace.doctor`, `backup.doctor`), then each thing directly on it, shallowly, and report what
 is wrong and the step that fixes it, without changing anything. What
 interrupted operations left on disk is in no report: LayerFS removes it
 itself ([Checks: leftovers](checks.md#leftovers)). The
@@ -16,7 +16,7 @@ user-facing contract is [calls.md: The doctors](../../../versioned/2.0.0/calls.m
 | Crates | `layerfs-inspect` (`doctor/`), `layerfs-api` (`calls/doctor/`, each family's `doctor.rs`), `layerfs-cli` (`output.rs` `doctor` for `--text`) |
 | Source | [`layerfs-inspect/src/doctor`](../../../../control/crates/layerfs-inspect/src/doctor), [`layerfs-api/src/dispatch/answer`](../../../../api/crates/layerfs-api/src/dispatch/answer), [`layerfs-cli/src/output.rs`](../../../../api/crates/layerfs-cli/src/output.rs) |
 | Uses | [Home](../home/README.md), [Machines](../machines/README.md) and [workers](../machines/workers-and-reach.md), [Stores and projects](../stores-and-projects/README.md), [Sandboxes](../sandboxes/README.md), [Backups](../backups/README.md), [Store diagnostics](../../engine/store/diagnostics.md), [Daemon control calls](../../engine/daemon/control-calls.md), [Bridge](../../engine/bridge/README.md) |
-| Used by | [SDK](../../api/sdk/README.md): [`home.doctor`](../../api/sdk/home.md#homedoctor), [`machine.doctor`](../../api/sdk/machine.md#machinedoctor), [`store.doctor`](../../api/sdk/store.md#storedoctor), [`project.doctor`](../../api/sdk/project.md#projectdoctor), [`sandbox.doctor`](../../api/sdk/sandbox.md#sandboxdoctor), [`backup.doctor`](../../api/sdk/backup.md#backupdoctor) |
+| Used by | [SDK](../../api/sdk/README.md): [`home.doctor`](../../api/sdk/home.md#homedoctor), [`machine.doctor`](../../api/sdk/machine.md#machinedoctor), [`store.doctor`](../../api/sdk/store.md#storedoctor), [`project.doctor`](../../api/sdk/project.md#projectdoctor), [`sandbox.doctor`](../../api/sdk/sandbox.md#sandboxdoctor), [`workspace.doctor`](../../api/sdk/workspace.md#workspacedoctor), [`backup.doctor`](../../api/sdk/backup.md#backupdoctor) |
 | Flows | each is a table call of its family, dispatched like any other; every doctor is `unopened` (it never creates the home) |
 
 ## Picture
@@ -48,7 +48,7 @@ user-facing contract is [calls.md: The doctors](../../../versioned/2.0.0/calls.m
 
 | Behaviour | Detail | Source |
 | --- | --- | --- |
-| Six table calls | Each family's `doctor.rs` is one table entry (`unopened`, the one doctor `FORM`); each reads its thing's name and options and calls `answer::run` with its `Kind` | [`dispatch/answer/mod.rs`](../../../../api/crates/layerfs-api/src/dispatch/answer/mod.rs), [`doctor.rs`](../../../../api/crates/layerfs-api/src/dispatch/answer/doctor.rs) |
+| Seven table calls | Each family's `doctor.rs` is one table entry (`unopened`, the one doctor `FORM`); each reads its thing's name and options and calls `answer::run` with its `Kind` | [`dispatch/answer/mod.rs`](../../../../api/crates/layerfs-api/src/dispatch/answer/mod.rs), [`doctor.rs`](../../../../api/crates/layerfs-api/src/dispatch/answer/doctor.rs) |
 | One runner | `run` locates the thing in the home's records (refused `NotFound` when it is not there), runs its kind's checks under the kind's budget, then gives each thing directly on it a shallow check, or a `not_checked` node with `blocked_by` when the parent blocks it | [`runner.rs`](../../../../control/crates/layerfs-inspect/src/doctor/runner.rs), [`kinds.rs`](../../../../control/crates/layerfs-inspect/src/doctor/kinds.rs) |
 | Per-kind checks | Each kind registers its check ids in the order they run, each marked when only its Full check makes it, and the function that makes them (`KindDoctor`) | [`kinds.rs`](../../../../control/crates/layerfs-inspect/src/doctor/kinds.rs) |
 | Report | A tree of nodes (`status`, `coverage`, one row per check), with the flat `findings` and `not_checked` lists front ends read first; see [Check report](checks.md#check-report) | [`report.rs`](../../../../control/crates/layerfs-inspect/src/doctor/report.rs), [`report.rs`](../../../../control/crates/layerfs-inspect/src/doctor/report.rs) |
@@ -66,8 +66,7 @@ user-facing contract is [calls.md: The doctors](../../../versioned/2.0.0/calls.m
 | `sandbox.doctor` | `layerfs sandbox doctor <sandbox>` | the Sandbox; each Workspace its daemon lists or the home records | `--progress` | Sandbox 30 s; Workspace 10 s | [`sandbox/doctor.rs`](../../../../api/crates/layerfs-api/src/families/sandbox/doctor.rs), [`doctor.rs`](../../../../control/crates/layerfs-inspect/src/sandbox/doctor.rs), [`workspace.rs`](../../../../control/crates/layerfs-inspect/src/sandbox/workspace.rs) |
 | `backup.doctor` | `layerfs backup doctor <bucket> [--full]` | the bucket | `--full` (the write test); no progress events | 10 s; with `--full` none overall, the S3 probe capped at 30 s | [`backup/doctor.rs`](../../../../api/crates/layerfs-api/src/families/backup/doctor.rs), [`bucket.rs`](../../../../control/crates/layerfs-inspect/src/home/bucket.rs) |
 
-A Workspace has no doctor of its own; its node is made by its Sandbox's
-doctor. A check still running when its thing's budget ends is `not_checked`
+A Workspace's node is the same one its Sandbox's doctor makes. A check still running when its thing's budget ends is `not_checked`
 with `reason: timeout`. In Node: `await layerfs.machine.doctor("lima1")`; in
 Python: `layerfs.store.doctor("team-db", machine="lima1")`.
 
@@ -147,7 +146,7 @@ The Sandbox's records state comes from one function in `sandbox_target.rs`
 | `sandbox.session` | `EndSession` for the doctor's own control session, only after a clean exchange | [`sandbox/channel.rs`](../../../../control/crates/layerfs-inspect/src/sandbox/channel.rs) |
 | `sandbox.observation` | The saved keys file did not change while the daemon was read, and the folder of Workspace records could be read | [`sandbox/doctor.rs`](../../../../control/crates/layerfs-inspect/src/sandbox/doctor.rs) |
 
-**Workspaces.** A Workspace has no doctor of its own. After a ready daemon,
+**Workspaces.** A Workspace's own doctor observes it, and its Sandbox's doctor makes the same node. After a ready daemon,
 `sandbox.doctor_workspaces` is read in pages of at most 32 rows under one
 generation ([`doctor.rs`](../../../../engine/crates/layerfs-daemon/src/workspace/status/doctor.rs)); each Workspace the daemon lists or the Sandbox's folder
 records (the home's on a machine whose calls run in this process and for a forward, the worker's own
@@ -278,7 +277,7 @@ Give each a wall limit of at most 120 s.
 | [`store_doctor.rs`](../../../../api/crates/layerfs-api/tests/worker_ops/store_doctor.rs) | `cargo +1.85.1 test --locked -p layerfs-api --test worker_ops store_doctor` | macOS, Linux | The Store's checks in the frozen order on this computer and through a real worker's `store.diagnose` |
 | [`project_doctor.rs`](../../../../api/crates/layerfs-api/tests/worker_ops/project_doctor.rs) | `cargo +1.85.1 test --locked -p layerfs-api --test worker_ops project_doctor` | macOS, Linux | `project doctor --full` of a project whose sqlite Store is on another machine: the list and the data walk run in its worker, `data` events passed back |
 | [`backup_target.rs`](../../../../control/crates/layerfs-inspect/tests/doctor/backup_target.rs) | `cargo +1.85.1 test --locked -p layerfs-inspect --test doctor backup_target` | macOS, Linux | S3 fault peer: no PUT without versioning, owned-version evidence after a lost PUT |
-| [`targets.rs`](../../../../api/crates/layerfs-api/tests/doctors/targets.rs) | `cargo +1.85.1 test --locked -p layerfs-api --test doctors targets` | macOS, Linux | The six doctors through the call table, short and long forms; a thing not there is refused; no doctor makes or converts a home; one progress event per finished thing |
+| [`targets.rs`](../../../../api/crates/layerfs-api/tests/doctors/targets.rs) | `cargo +1.85.1 test --locked -p layerfs-api --test doctors targets` | macOS, Linux | The seven doctors through the call table, short and long forms; a thing not there is refused; no doctor makes or converts a home; one progress event per finished thing |
 | [`home_machine.rs`](../../../../api/crates/layerfs-api/tests/doctors/home_machine.rs) | `cargo +1.85.1 test --locked -p layerfs-api --features machine --test doctors home_machine` | macOS, Linux | `home doctor` and `machine doctor` with a stand-in `docker` and worker: a clean home is `{"ok":true}`; a stopped machine blocks what is on it |
 | [`sandbox.rs`](../../../../api/crates/layerfs-api/tests/doctors/sandbox.rs) | `cargo +1.85.1 test --locked -p layerfs-api --test doctors sandbox` | macOS, Linux | `sandbox.doctor` with a daemon that lists its Workspaces, and with one that is lost |
 | [`doctor_full.rs`](../../../../api/crates/layerfs-api/tests/project/doctor_full.rs) | `cargo +1.85.1 test --locked -p layerfs-api --test project doctor_full` | macOS, Linux | `project doctor --full`: a damaged object is a `project.data` error in each project that reaches it; nothing written |

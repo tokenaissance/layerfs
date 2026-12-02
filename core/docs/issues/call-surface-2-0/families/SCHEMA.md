@@ -73,7 +73,7 @@ Optional fields (added by the exit review; `build.py` checks them and passes the
     every doctor row: for each kind of thing whose list the row owns, the complete ordered list.
     The list form `[{"kind": "store", "checks": [...]}]` is accepted too. Owners: `home.doctor`
     home; `machine.doctor` machine; `store.doctor` store; `project.doctor` project;
-    `sandbox.doctor` sandbox and workspace; `backup.doctor` bucket.
+    `sandbox.doctor` sandbox; `workspace.doctor` workspace; `backup.doctor` bucket.
   - `off_table`, `nested`, `refusals`, `kinds` and any other extra field pass through unchecked.
 
 Rules the data must satisfy (`build.py` asserts them):

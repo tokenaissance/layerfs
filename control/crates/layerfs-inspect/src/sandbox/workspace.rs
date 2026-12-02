@@ -1,7 +1,8 @@
-//! The `workspace` kind (call surface 2.0). A Workspace has no doctor of its
-//! own: its Sandbox's doctor reads its daemon's list once
-//! (`sandbox.doctor_workspaces`) and gives each Workspace one shallow node,
-//! `workspace.mounted` and `workspace.activity`, named `<sandbox>:<name>`.
+//! The `workspace` kind (call surface 2.0). Its own doctor observes the
+//! Workspace through its Sandbox's route, the way `sandbox.doctor` does, and
+//! gives it one shallow node, `workspace.mounted` and `workspace.activity`,
+//! named `<sandbox>:<name>`; the Sandbox's doctor makes the same node from
+//! its own observation, so the two agree byte for byte.
 //! The Workspaces are those the daemon lists and those the Sandbox's folder
 //! records (on `native` and for a Sandbox reached directly the home's, on
 //! another machine its worker's own); a recorded one the daemon does not
@@ -9,8 +10,9 @@
 //! `not_checked` with its `reason`; a list never asked for leaves each
 //! `blocked_by` its Sandbox, `not_answering`: no probe was tried.
 use super::super::doctor::budget::Checks;
-use super::super::doctor::report::{NoVerdict, Node, NotChecked, Thing};
+use super::super::doctor::report::{Coverage, NoVerdict, Node, NotChecked, Thing};
 use super::super::doctor::runner::Probe;
+use super::doctor::{gate, observe, Observed};
 use layerfs_home::reply::state::BlockedBy;
 use layerfs_protocol::sdk::{SdkRefusal, SdkValue};
 use layerfs_sandbox::status::state::unmount_fix;
@@ -81,6 +83,9 @@ pub(super) struct Seen {
     pub recorded: bool,
     /// Its daemon's row.
     pub listed: Option<Listed>,
+    /// Its record's id, when the folder records it: a worker report's
+    /// `record_id` for a row the daemon does not list.
+    pub record: Option<String>,
 }
 
 impl Seen {
@@ -88,7 +93,7 @@ impl Seen {
     /// carries it.
     pub fn to_sdk(&self) -> SdkValue {
         let listed = self.listed.as_ref();
-        SdkValue::map([
+        let mut fields = vec![
             ("workspace", SdkValue::text(&self.handle)),
             ("id", SdkValue::opt_text(listed.map(|row| row.id.clone()))),
             ("recorded", SdkValue::Bool(self.recorded)),
@@ -100,7 +105,18 @@ impl Seen {
                 "mounted",
                 listed.map_or(SdkValue::Null, |row| SdkValue::Bool(row.mounted)),
             ),
-        ])
+        ];
+        // only a row the daemon does not list needs its record's id: a
+        // listed one already carries it as `id`, and every row carrying it
+        // would cost against the worker's 64 KiB diagnostic reply
+        if listed.is_none() {
+            fields.push(("record_id", SdkValue::opt_text(self.record.clone())));
+        }
+        SdkValue::Map(
+            (fields.into_iter())
+                .map(|(name, value)| (name.to_owned(), value))
+                .collect(),
+        )
     }
 
     /// One entry of a worker's report; none when it is malformed.
@@ -119,6 +135,7 @@ impl Seen {
             handle,
             recorded: value.get_bool("recorded"),
             listed,
+            record: value.get_text("record_id").map(str::to_owned),
         })
     }
 }
@@ -145,6 +162,7 @@ pub(super) fn seen(sandbox: &str, recorded: &[(String, String)], listed: Vec<Lis
             handle: format!("{sandbox}:{name}"),
             recorded: true,
             listed: listed.iter().find(|row| row.id == *id).cloned(),
+            record: Some(id.clone()),
         })
         .collect();
     for row in listed {
@@ -153,6 +171,7 @@ pub(super) fn seen(sandbox: &str, recorded: &[(String, String)], listed: Vec<Lis
                 handle: format!("{sandbox}:{}", row.id),
                 recorded: false,
                 listed: Some(row),
+                record: None,
             });
         }
     }
@@ -184,6 +203,18 @@ fn node(sandbox: &str, seen: &Seen, listing: Listing) -> Node {
     const MOUNTED: &str = "workspace.mounted";
     const ACTIVITY: &str = "workspace.activity";
     match &seen.listed {
+        // no record and no row: the daemon simply does not hold it; there is
+        // nothing to unmount, so the row carries no fix
+        None if !seen.recorded => {
+            checks.fail(MOUNTED, "its daemon does not list it");
+            checks.evidence(
+                MOUNTED,
+                SdkValue::map([
+                    ("recorded", SdkValue::Bool(false)),
+                    ("listed", SdkValue::Bool(false)),
+                ]),
+            );
+        }
         None => {
             checks.fail(MOUNTED, "on record, but its daemon does not hold it");
             checks.fix(MOUNTED, unmount_fix(handle));
@@ -229,7 +260,7 @@ fn node(sandbox: &str, seen: &Seen, listing: Listing) -> Node {
         }
     }
     checks.fill(&mut node, CHECKS, false);
-    node.coverage = super::super::doctor::report::Coverage::Shallow;
+    node.coverage = Coverage::Shallow;
     node
 }
 
@@ -257,12 +288,81 @@ fn waiting(thing: Thing, sandbox: &str) -> Node {
     Node::blocked(thing, by)
 }
 
-/// The `workspace` kind's own run: only its Sandbox's doctor observes a
-/// Workspace (from its daemon's list), so one it did not observe was not
-/// tried here; it waits on that Sandbox, named before the `:` of its
-/// handle.
+/// The Workspace the ask names: the exact handle, else a 64-hex id as the
+/// daemon's row or a record's id.
+fn selected(rows: &[Seen], handle: &str) -> Option<Seen> {
+    if let Some(one) = (rows.iter()).find(|row| row.handle == handle) {
+        return Some(one.clone());
+    }
+    let (_, rest) = handle.split_once(':')?;
+    if rest.len() != 64 || !rest.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    (rows.iter())
+        .find(|row| {
+            row.record
+                .as_deref()
+                .is_some_and(|id| id.eq_ignore_ascii_case(rest))
+                || row
+                    .listed
+                    .as_ref()
+                    .is_some_and(|listed| listed.id.eq_ignore_ascii_case(rest))
+        })
+        .cloned()
+}
+
+/// The `workspace` kind's own run: its Sandbox's whole observation (the
+/// record, the route, the daemon's merged list), then its one node from
+/// the row the observation saw, or from the ask itself when the daemon does
+/// not list it.
 pub(crate) fn doctor(probe: &Probe<'_>, node: &mut Node) {
-    let name = probe.thing.name.as_str();
-    let sandbox = name.split_once(':').map_or(name, |(sandbox, _)| sandbox);
-    *node = waiting(probe.thing.clone(), sandbox);
+    let thing = probe.thing.clone();
+    let handle = thing.name.clone();
+    let sandbox = (handle.split_once(':').map_or(handle.as_str(), |(sandbox, _)| sandbox)).to_owned();
+    if let Some(by) = probe.blocked.cloned() {
+        *node = Node::blocked(thing, by);
+        return;
+    }
+    let mut checks = Checks::default();
+    let mut seen = Observed::default();
+    let (route, machine) = observe(probe.home, &sandbox, probe.budget, &mut checks, &mut seen);
+    if let Some(by) = seen.waits.clone() {
+        *node = Node::blocked(thing, by);
+        return;
+    }
+    if seen.busy {
+        let by = BlockedBy {
+            thing: "sandbox",
+            handle: sandbox.clone(),
+            reason: "busy",
+        };
+        *node = Node::blocked(thing, by);
+        return;
+    }
+    if let Some(by) = (seen.gate.clone()).or_else(|| gate(&checks, &sandbox, machine.as_deref(), route)) {
+        *node = Node::blocked(thing, by);
+        return;
+    }
+    if seen.lost {
+        *node = unchecked(thing, NoVerdict::Lost);
+        return;
+    }
+    let one = match (seen.listing, selected(&seen.workspaces, &handle)) {
+        (Listing::NotAsked, _) => {
+            *node = waiting(thing, &sandbox);
+            return;
+        }
+        (Listing::Read, Some(one)) | (Listing::NoVerdict(_), Some(one)) => one,
+        (Listing::Read, None) => Seen {
+            handle,
+            recorded: false,
+            listed: None,
+            record: None,
+        },
+        (Listing::NoVerdict(reason), None) => {
+            *node = unchecked(thing, reason);
+            return;
+        }
+    };
+    *node = self::node(&sandbox, &one, seen.listing);
 }

@@ -19,6 +19,7 @@ fn alone(_: &Path, _: &Thing) -> Result<Located, SdkRefusal> {
         state: State::Ready,
         blocked: None,
         children: Vec::new(),
+        thing: None,
     })
 }
 

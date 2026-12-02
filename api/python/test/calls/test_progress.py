@@ -63,8 +63,8 @@ class Progress(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.home, True)
         self.addCleanup(shutil.rmtree, self.folder, True)
 
-    def test_the_table_twenty_calls_take_on_progress(self):
-        # five of them doctors: each finished thing is one event
+    def test_the_table_twenty_one_calls_take_on_progress(self):
+        # six of them doctors: each finished thing is one event
         self.assertEqual(
             declaring("on_progress"),
             [
@@ -76,6 +76,7 @@ class Progress(unittest.TestCase):
                 "sandbox.remove",
                 "sandbox.doctor",
                 "workspace.exec",
+                "workspace.doctor",
                 "machine.load_image",
                 "machine.start",
                 "machine.stop",

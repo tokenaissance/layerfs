@@ -345,13 +345,13 @@ re-run on this build):
 | Sandboxes | `sandbox.create`, `sandbox.list`, `sandbox.get`, `sandbox.remove`, `workspace.list` |
 | Combine Branches | `branch.merge(project, branch, from)`, then `branch.publish(project, branch)` |
 | Resolve a `Conflict` | [resolving conflicts](references/rules/conflicts.md) |
-| Is something wrong in the home? | the six doctors ([doctors](references/methods/doctor.md)) |
+| Is something wrong in the home? | the seven doctors ([doctors](references/methods/doctor.md)) |
 
 For Rust projects, follow the [Cargo workflow](references/rules/cargo.md).
 
 ## Calls
 
-86 calls in ten families. Each family's page has arguments, answers,
+87 calls in ten families. Each family's page has arguments, answers,
 refusals and examples. Every option object may also carry `detail`, `with`
 (only where listed) and `log_tag`.
 
@@ -398,7 +398,7 @@ function; the shell has no such command).
 | `ws` (`<sandbox>:<path>`), `kind: "UpToDate"`, `lww` | `workspace` (`<sandbox>:<name>`), `unchanged: true`, `overwritten` |
 | `logs.list`, `logs.reset` | `home.log`, `home.clear_log` |
 | `logs.sandbox`, `logs.machine` | `sandbox.log`, `machine.log` |
-| `layerfs doctor` / `doctor()`, `doctor.fix(id)` | `home.doctor()` and the other five doctors; leftovers are removed by LayerFS itself |
+| `layerfs doctor` / `doctor()`, `doctor.fix(id)` | `home.doctor()` and the other six doctors; leftovers are removed by LayerFS itself |
 | `machine.status`, `machine.space`, `machine.load`, `machine.platforms` | `machine.get(m, { with: ["live"] })`, `machine.stats(m, { with: ["space"] })`, `machine.load_image`, `home.get({ with: ["platforms"] })` |
 | `store.status`, `store.stats`, `store.push`, `store.pull` | `store.get(s, { with: ["live"] })`, `store.get(s, { with: ["stats"] })`, `store.move(s, machine)` |
 | `page`, `page_size`, `page_pos`, `has_more`, `next_page_pos`, `continuation` | `{ limit, cursor }` in, `{ items, next_cursor }` out |

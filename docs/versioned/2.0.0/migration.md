@@ -37,10 +37,10 @@ Nothing here is published to npm, PyPI or crates.io.
 | Old | 2.0.0 | Status and reason |
 | --- | --- | --- |
 | npm `@layerfs/agent` (`import { LayerFS } from "@layerfs/agent"`) | npm `@layerfs/node` (`api/node`): `import layerfs from "@layerfs/node"` or `import { client, LayerFSError } from "@layerfs/node"`. An ES module for Node 22 or later, MIT | **Replaced.** One package, one native addon. [`api/node/package.json`](../../../api/node/package.json), [Node](../../architecture/api/front-ends/bindings.md#layerfs-node) |
-| npm `@layerfs/cli` (the Node `layerfs` command; #521: 106 commands) | the native `layerfs` command, one Rust binary: the 86 calls plus `worker`, `help` and `--version` | **Replaced.** It is not an npm package: `layerfs-cli` has `publish = false`. The command counts are not comparable (the old ones included the backend and runtime commands). [CLI](../../architecture/api/front-ends/README.md#the-layerfs-command) |
+| npm `@layerfs/cli` (the Node `layerfs` command; #521: 106 commands) | the native `layerfs` command, one Rust binary: the 87 calls plus `worker`, `help` and `--version` | **Replaced.** It is not an npm package: `layerfs-cli` has `publish = false`. The command counts are not comparable (the old ones included the backend and runtime commands). [CLI](../../architecture/api/front-ends/README.md#the-layerfs-command) |
 | npm `@layerfs/backend` (`LayerFSBackend.of(client)`, 14 operator and diagnostic calls) | none, except `layerfs.workspace.status(workspace)` | **Removed** (O25). [Limitations](limitations.md#not-built-refused-as-unsupported), [README](README.md#compatibility-with-110) |
 | npm `@layerfs/runtime` (`LayerFSRuntime.open`, worker start and restart, `project.start_init` / `get_init` / `subscribe_init`, Sandbox and volume sweep) | no package. The `machine`, `store`, `project` and `sandbox` families; `project.init` with `on_progress`; `machine start` and `machine stop` by hand (nothing starts a machine on demand, D11) | **Replaced** in part, **Removed** for the job registry (O22) and the sweep. [Machines and Stores](machines-and-stores.md#starting-and-stopping-manual-535-d11), [Node and Python](sdk.md#functions-as-options) |
-| npm `@layerfs/mcp` (#521: 50 tools, stdio) | `@layerfs/mcp` in `api/mcp` (`layerfs-mcp`, stdio; not published): one tool per call, named `<family>_<call>`; the default `work` profile lists the 17 `agent` calls, `--profile admin` all 85 | **Replaced.** Generated from the Node package's table. [MCP](../../architecture/api/front-ends/mcp.md) |
+| npm `@layerfs/mcp` (#521: 50 tools, stdio) | `@layerfs/mcp` in `api/mcp` (`layerfs-mcp`, stdio; not published): one tool per call, named `<family>_<call>`; the default `work` profile lists the 17 `agent` calls, `--profile admin` all 87 | **Replaced.** Generated from the Node package's table. [MCP](../../architecture/api/front-ends/mcp.md) |
 | Python `layerfs` (#521: `LayerFS.open/init`, `client.fs.*`) | Python `layerfs`: `import layerfs; layerfs.file.read(...)`, `layerfs.client(root=, scope=)`, and `layerfs.aio` for coroutines. Python 3.10 or later | **Replaced.** [Python](../../architecture/api/front-ends/bindings.md#layerfs-python) |
 | `plugins/*` (`dsh-layerfs`, `cursor-agents`, `pi-layerfs`, `magpie-layerfs`, `herdr-layerfs`, `codex-parallel-verify`) | not migrated | **Unavailable.** Their documents still name `@layerfs/agent`, `@layerfs/runtime` or `@layerfs/backend` and break on 2.0 until each is rewritten |
 
@@ -88,7 +88,7 @@ that built it (2.39 on the host used). See
 
 ## 3. Methods
 
-2.0 has one call table of 86 calls in ten families, the same in the shell,
+2.0 has one call table of 87 calls in ten families, the same in the shell,
 Node, Python and MCP ([the calls](calls.md)). Positionals go from the outside
 in: project, Branch, path or new name, other inputs; anything optional is an
 option, and a Commit to read at is the option `at`. Every call takes the
@@ -160,7 +160,7 @@ calls:
 | `store.status`, `store.stats` | `store.get --with live`, `store.get --with stats` |
 | `store.push`, `store.pull` | `store.move <store> <machine>` (to or from this computer) |
 | `doctor.fix` | none: LayerFS removes leftovers itself (v20) |
-| `layerfs doctor` (outside the table), Node `doctor()`, Python `layerfs.doctor()` | the six doctors `home.doctor`, `project.doctor`, `sandbox.doctor`, `machine.doctor`, `store.doctor`, `backup.doctor` |
+| `layerfs doctor` (outside the table), Node `doctor()`, Python `layerfs.doctor()` | the seven doctors `home.doctor`, `project.doctor`, `sandbox.doctor`, `workspace.doctor`, `machine.doctor`, `store.doctor`, `backup.doctor` |
 
 Every call of the table, its shell line and what it was:
 
@@ -448,7 +448,7 @@ and the public code each now leaves under, is in
 | --- | --- | --- |
 | `events.subscribe` / `poll` / `unsubscribe`, SSE and NDJSON streams (#521); the trace subscription of `@layerfs/backend` (1.1.0) | none | **Removed** (O26). Trace files are the feed: `<home>/trace/calls.jsonl` holds one line per call, read with `home.log` (#659); `LAYERFS_TRACE` records worker connections and step times ([home and records](../../architecture/control/home/README.md#traces-and-the-call-log)) |
 | job registry: `start_init` / `get_init` / `subscribe_init` | one `on_progress` stream on the call itself | **Removed** (O22). Another process cannot watch a call it did not start; a running operation is the `busy` state with its `op` (`store get`, `machine get`, `sandbox get`) |
-| progress of any call | `on_progress` on the 19 calls whose row says progress (the long-running calls and the five doctors that check children); the shell form is `--progress` (JSON lines on stderr) | **Changed.** One event shape, `{ phase, done, total }`; a doctor adds `node`, `workspace.exec` adds `exec`. [Shell switches](calls.md#shell-switches), [Events](../../architecture/api/calls/errors-and-events.md#progress-events) |
+| progress of any call | `on_progress` on the 21 calls whose row says progress (the long-running calls and the six doctors that check children); the shell form is `--progress` (JSON lines on stderr) | **Changed.** One event shape, `{ phase, done, total }`; a doctor adds `node`, `workspace.exec` adds `exec`. [Shell switches](calls.md#shell-switches), [Events](../../architecture/api/calls/errors-and-events.md#progress-events) |
 | `exec` output | `{ exit_code, stdout, stderr }` in the answer; `stdout` / `stderr` functions, `stream: true`, `--stream` | **Changed.** Output is delivered after the command ends, never live. A stream of at most 1 MiB is answered whole; a longer one answers its last 1 MiB and names the file that holds all of it (`stdout_file`, read with `sandbox files`). Run for this page on macOS `macos-host` ([quickstart](quickstart.md#4-a-sandbox-a-workspace-and-a-commit)) |
 | exit code | `layerfs workspace exec` exits with the command's own code in every form; 125 still means refused, with nothing on stdout | A command that exits 2 or 125 looks like a usage error or a refusal; stderr tells them apart ([CLI: Streams](../../architecture/api/front-ends/README.md#the-layerfs-command)) |
 
@@ -465,7 +465,7 @@ not the native call.
 | --- | --- | --- |
 | `client.results(after?)`, a ring of per-call results (#521) | none | **Not restored** (owner decision, [#31](https://github.com/Ephemeral-AI-Lab/layerfs-project/issues/31#issuecomment-6657201351)) |
 | the call trace and operator reads of `@layerfs/backend` | the home's call log: one line per call in `<home>/trace/calls.jsonl` (CLI words with redacted values, outcome, time, client, an optional tag), read with `home.log` and cleared with `home.clear_log`; `LAYERFS_TRACE=<file>` appends one `worker.connection` line per connection to a machine's worker | **Changed** (#659). [home and records](../../architecture/control/home/README.md#traces-and-the-call-log) |
-| a health check (`layerfs doctor` of the 2.0 previews, Node `doctor()`, Python `layerfs.doctor()`) | six table calls: `home.doctor`, `project.doctor` (`--full` reads the data), `sandbox.doctor`, `machine.doctor`, `store.doctor`, `backup.doctor` (`--full` tests a write). Each checks its own thing, then each thing on it shallowly, and changes nothing | **Replaced**, with no alias (R1). [The doctors](calls.md#the-doctors) |
+| a health check (`layerfs doctor` of the 2.0 previews, Node `doctor()`, Python `layerfs.doctor()`) | seven table calls: `home.doctor`, `project.doctor` (`--full` reads the data), `sandbox.doctor`, `workspace.doctor`, `machine.doctor`, `store.doctor`, `backup.doctor` (`--full` tests a write). Each checks its own thing, then each thing on it shallowly, and changes nothing | **Replaced**, with no alias (R1). [The doctors](calls.md#the-doctors) |
 | leftovers in the doctor's report, `doctor.fix` | none: LayerFS removes what interrupted operations left itself, at fixed points in later calls and only where it can prove nothing owns it; each removal is a line of `log/sweep.jsonl` ([`home`](calls.md#home-5)). The 2.0 previews' `home.leftovers` and `home.prune` were removed in spec v20 (owner 2026-11-19) with no alias; both exit 2 | **Removed** (v20) |
 | `close()` | `close()` closes idle Stores; the command does it after every call | **Changed** (section 2) |
 

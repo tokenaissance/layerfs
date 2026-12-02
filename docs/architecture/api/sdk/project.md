@@ -341,6 +341,40 @@ The long form is `ok, home_entry_kept, outcome ("deleted"), deleted_at`.
 | `InUse` | a Workspace of the project is mounted (raised `MountsActive`) | [`history/gc_admission.rs`](../../../../engine/crates/layerfs-store-service/src/history/gc_admission.rs) |
 | `Unknown` | worker route: the answer was lost; the intent stays | [`guest/client.rs`](../../../../control/crates/layerfs-machine/src/route/guest/client.rs) |
 
+### project.prune
+
+Remove a project's home entry that has no record.
+
+```text
+CLI     layerfs project prune <project>
+Node    await layerfs.project.prune(project)
+Python  layerfs.project.prune(project)
+```
+
+| Argument | Kind | Rule |
+| --- | --- | --- |
+| `project` | project | `<store>/<project>` |
+
+| Answer | Keys |
+| --- | --- |
+| short | `ok` |
+| long | `ok, outcome, project, store` |
+| call | writes one call-log line; MCP `admin` |
+
+Removes the home's entry for a project the Store does not record: the folder
+a delete or an interrupted Init left. It is not `project.delete`: the Store
+is not written, and an entry whose record exists is refused `Exists` with
+`fix: layerfs project delete <project>`. The long form is `ok, outcome
+("pruned"), project, store`. A missing Store or entry is `NotFound`; an
+entry that is a symbolic link or not a folder is `InvalidInput` (remove it
+by hand)
+([`with_users.rs`](../../../../control/crates/layerfs-store/src/data/project/with_users.rs)).
+
+```console
+$ layerfs project prune shop/orphan
+{"ok":true}
+```
+
 ### project.hide_path
 
 Hide one absolute path from the project's whole history; frees no bytes.

@@ -1,4 +1,4 @@
-//! The one answer of the six doctors (call surface 2.0, `calls.json`
+//! The one answer of the seven doctors (call surface 2.0, `calls.json`
 //! `doctor`): `{"ok":true}` alone when every check was made and nothing
 //! was found, else `findings` and `not_checked`; the long form adds
 //! `status`, `counts`, `observed_at` and `tree`, and its `ok` is false
