@@ -179,7 +179,7 @@ REFUSAL_SHAPE = {
 }
 PROGRESS_EVENT = ["phase", "done", "total"]
 
-# the doctor answer: one shape for the six doctors
+# the doctor answer: one shape for the seven doctors
 STATUSES = ["ok", "notice", "warning", "error", "not_checked"]  # a thing's status, and the whole answer's
 OUTCOMES = ["pass", "notice", "warning", "error", "not_checked"]  # one check: passed, its finding's severity, or not made
 COVERAGE = ["none", "shallow", "full"]  # what was checked on a thing in this run
@@ -188,15 +188,16 @@ SEVERITIES = ["error", "warning", "notice"]
 CHILDREN = {"home": ["machines", "stores", "buckets"], "machine": ["stores", "sandboxes"], "store": ["projects"],
             "sandbox": ["workspaces"], "project": [], "bucket": [], "workspace": []}
 DOCTOR_THING = {"home.doctor": "home", "machine.doctor": "machine", "store.doctor": "store",
-                "project.doctor": "project", "sandbox.doctor": "sandbox", "backup.doctor": "bucket"}
+                "project.doctor": "project", "sandbox.doctor": "sandbox", "workspace.doctor": "workspace",
+                "backup.doctor": "bucket"}
 FULL_DOCTORS = ["project.doctor", "backup.doctor"]  # the two with a Full check (R5)
 DOCTOR_LONG = ["ok", "findings", "not_checked", "status", "counts", "observed_at", "tree"]
 NODE_KEYS = ["status", "coverage", "checks", "blocked_by", "reason"]  # after the thing's own key; then its child lists
 CHECK_KEYS = ["check", "outcome", "from"]
 PHASES = ["self", "machines", "stores", "projects", "sandboxes", "workspaces", "buckets"]
-# the doctor row that owns each kind's check list (review fix 15); a Workspace has no doctor, so its Sandbox's row owns it
+# the doctor row that owns each kind's check list (review fix 15); each kind's own row owns it
 CHECK_OWNER = {"home": "home.doctor", "machine": "machine.doctor", "store": "store.doctor", "project": "project.doctor",
-               "sandbox": "sandbox.doctor", "workspace": "sandbox.doctor", "bucket": "backup.doctor"}
+               "sandbox": "sandbox.doctor", "workspace": "workspace.doctor", "bucket": "backup.doctor"}
 CHECK_ENTRY = ["check", "what", "full_only"]
 FULL_KINDS = ["project", "bucket"]  # the kinds with a Full check (R5)
 STATE_THING = {"backup": "bucket"}  # a family's rows describe the thing of the same name, but for backup
@@ -230,7 +231,7 @@ def doctor_shape(calls, checks):
         "counts_is": "a map from each status to a number of things: the one plural key that is not a list",
         "check": CHECK_KEYS,
         "node": ["<thing>"] + NODE_KEYS + ["<child lists>"],
-        "children": {k: v for k, v in CHILDREN.items() if k != "workspace"},
+        "children": dict(CHILDREN),
         "progress_event": PROGRESS_EVENT + ["node"],
         "phases": PHASES,
         "full_progress": "the Full check of project.doctor and backup.doctor may send {phase: \"data\", done, total} events without node while it reads (CF-3)",
@@ -843,8 +844,8 @@ def check_row(family, row, today, state):
     for o in options:
         if "shell" not in o:
             continue
-        if o.get("kind") != "Content" or o.get("required") is not True or o.get("redact") is not True:
-            err("secret", f"`{o['name']}` is a secret: an option of kind Content with \"required\": true and \"redact\": true")
+        if o.get("kind") != "Content" or o.get("redact") is not True:
+            err("secret", f"`{o['name']}` is a secret: an option of kind Content with \"redact\": true (required or not)")
         if row.get("stdin") != "secret":
             err("secret", f"the shell reads `{o['name']}` from stdin ({o['shell']}), so the row's `stdin` is \"secret\"")
     if row.get("stdin") == "secret" and not any("shell" in o for o in options):
@@ -1292,7 +1293,7 @@ def check_decisions(state, partial, totals):
             errors.append(f"{call}: [decision {rule}] the call is not in the table")
     for call in DOCTOR_THING:
         if call not in calls:
-            errors.append(f"{call}: [doctor] the six doctors are {', '.join(DOCTOR_THING)}")
+            errors.append(f"{call}: [doctor] the seven doctors are {', '.join(DOCTOR_THING)}")
     used = [w for w in WITH_ORDER if w in state["with"]]
     if used != WITH_ORDER:
         errors.append(f"--with: [with] DECISIONS.md lists {', '.join(WITH_ORDER)}; no row takes "

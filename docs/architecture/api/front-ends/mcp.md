@@ -101,7 +101,7 @@ calls only to give some a longer line in the table below. 17 calls are in
 | Bucket | Calls |
 | --- | --- |
 | `work` | `branch.fork`; `commit.list`, `commit.diff`; `file.read`, `file.list`, `file.glob`, `file.grep`, `file.write`, `file.edit`, `file.rm`, `file.mv`; `sandbox.create`; `workspace.list`, `workspace.exec`, `workspace.cancel`, `workspace.commit`, `workspace.status` |
-| `admin` | every other call, the six doctors included |
+| `admin` | every other call, the seven doctors included |
 
 `work` lets an agent fork a Branch, read and change its files (each write is
 one explicit Commit), read and compare its Commits, start a Sandbox and run,
@@ -116,7 +116,7 @@ built addon).
 
 <!-- BEGIN GENERATED: api/scripts/mcp-profiles.mjs -->
 
-85 calls: 17 in `work` (the table's `agent` profile), 68 in `admin` only (`full`); `--profile admin` lists 85.
+86 calls: 17 in `work` (the table's `agent` profile), 69 in `admin` only (`full`); `--profile admin` lists 86.
 
 | Call | Bucket | Profiles that list it | Why |
 | --- | --- | --- | --- |
@@ -171,6 +171,8 @@ built addon).
 | `workspace.commit` | work | work, admin | mount, run in, cancel, commit and unmount a Workspace explicitly; nothing is implicit; the `agent` profile |
 | `workspace.unmount` | admin | admin | mount, run in, cancel, commit and unmount a Workspace explicitly; nothing is implicit; the `full` profile (administration) |
 | `workspace.status` | work | work, admin | mount, run in, cancel, commit and unmount a Workspace explicitly; nothing is implicit; the `agent` profile |
+| `workspace.changes` | admin | admin | mount, run in, cancel, commit and unmount a Workspace explicitly; nothing is implicit; the `full` profile (administration) |
+| `workspace.doctor` | admin | admin | mount, run in, cancel, commit and unmount a Workspace explicitly; nothing is implicit; the `full` profile (administration) |
 | `machine.list` | admin | admin | machines hold Stores and workers: read, start, stop, create, change, inspect and check them; the `full` profile (administration) |
 | `machine.get` | admin | admin | machines hold Stores and workers: read, start, stop, create, change, inspect and check them; the `full` profile (administration) |
 | `machine.images` | admin | admin | machines hold Stores and workers: read, start, stop, create, change, inspect and check them; the `full` profile (administration) |

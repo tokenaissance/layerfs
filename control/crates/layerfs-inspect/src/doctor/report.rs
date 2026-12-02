@@ -1,4 +1,4 @@
-//! The one report the six doctors answer (call surface 2.0, `calls.json`
+//! The one report the seven doctors answer (call surface 2.0, `calls.json`
 //! `doctor`): a tree of the things that were checked, each a [`Node`] with
 //! its status, its coverage and one row per check, and the two flat lists
 //! every front end reads first, `findings` and `not_checked`.

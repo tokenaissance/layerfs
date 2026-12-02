@@ -14,10 +14,12 @@ use super::budget::Checks;
 use super::report::{Kind, Node, Thing};
 use super::runner::{CheckId, KindDoctor, Located, Probe, Registry};
 use crate::home::tree;
-use layerfs_home::disk::{detect, paths, Layout};
+use layerfs_home::disk::{detect, paths, read_record, Layout, RECORD_VERSION};
 use layerfs_home::reply::outcome::refused;
+use layerfs_home::names::{SandboxName, WorkspaceName};
 use layerfs_home::reply::state::{BlockedBy, Reason, State};
 use layerfs_protocol::sdk::{SdkRefusal, SdkValue};
+use layerfs_sandbox::record::SandboxRecord;
 use layerfs_store::admin::record::store::StoreRecord;
 use layerfs_store::data::project::record::project::ProjectRecord;
 use layerfs_store::data::project::status::state as project_state;
@@ -298,6 +300,7 @@ fn locate(home: &Path, thing: &Thing) -> Result<Located, SdkRefusal> {
             state: State::broken(Reason::Failed, None),
             blocked: None,
             children: Vec::new(),
+            thing: None,
         }),
         false => Err(missing()),
     };
@@ -310,6 +313,7 @@ fn locate(home: &Path, thing: &Thing) -> Result<Located, SdkRefusal> {
             state,
             blocked,
             children,
+            thing: None,
         })
     };
     match thing.kind {
@@ -362,6 +366,7 @@ fn locate(home: &Path, thing: &Thing) -> Result<Located, SdkRefusal> {
                 state,
                 blocked: blocker(&state_of(node), "store", store),
                 children: Vec::new(),
+                thing: None,
             })
         }
         Kind::Sandbox => {
@@ -384,7 +389,119 @@ fn locate(home: &Path, thing: &Thing) -> Result<Located, SdkRefusal> {
                 false => Err(missing()),
             }
         }
-        Kind::Workspace => Err(missing()),
+        Kind::Workspace => {
+            let wrong = |what: &str| {
+                refused(
+                    "InvalidInput",
+                    format!("a Workspace is <sandbox>:<name>, not {what:?}"),
+                )
+            };
+            let (sandbox_text, rest) = thing
+                .name
+                .split_once(':')
+                .filter(|(sandbox, rest)| !sandbox.is_empty() && !rest.is_empty())
+                .ok_or_else(|| wrong(&thing.name))?;
+            // the Sandbox side is a name, checked before any path join: a
+            // `/etc` or `..` side never reaches the record read
+            let sandbox = SandboxName::parse(sandbox_text)?;
+            if rest.starts_with('/') {
+                return Err(refused(
+                    "InvalidInput",
+                    format!(
+                        "a Workspace is <sandbox>:<name>, not the path {rest}; \
+                         `layerfs workspace list --sandbox {sandbox_text}` lists the names"
+                    ),
+                ));
+            }
+            let hex = rest.len() == 64 && rest.chars().all(|c| c.is_ascii_hexdigit());
+            let named = match hex {
+                true => None,
+                false => Some(WorkspaceName::parse(rest)?),
+            };
+            let sandbox_name = sandbox.as_str();
+            let value = match read_record(&paths::sandbox_record(home, sandbox_name)) {
+                Ok(Some(value)) if value.get_int("v") == Some(RECORD_VERSION) => value,
+                Ok(None) => {
+                    return Err(refused(
+                        "NotFound",
+                        format!("no Sandbox named {sandbox_name}"),
+                    ))
+                }
+                // present but not readable, or a version this build does not
+                // read: the run reports it, as the Sandbox doctor's `read`
+                // does; a refusal here would exit 125
+                Ok(Some(_)) | Err(_) => {
+                    return Ok(Located {
+                        state: State::broken(Reason::Failed, None),
+                        blocked: None,
+                        children: Vec::new(),
+                        thing: Some(Thing::new(Kind::Workspace, thing.name.clone())),
+                    })
+                }
+            };
+            let directory = paths::sandbox_dir(home, sandbox_name);
+            let record = match named {
+                Some(name) => {
+                    layerfs_sandbox::record::discovery::workspace_at(&directory, name.as_str())?
+                }
+                None => (layerfs_sandbox::record::discovery::workspaces(&directory)?)
+                    .into_iter()
+                    .map(|(_, record)| record)
+                    .find(|record| {
+                        record.id().is_some_and(|id| id.eq_ignore_ascii_case(rest))
+                    }),
+            };
+            // the home can list this Sandbox's Workspaces only when its tree
+            // node carries the folder's reading; a worker-hosted Sandbox, a
+            // blocked one and an unreadable folder leave it null
+            let listed = (machines.iter())
+                .flat_map(|machine| list(machine.get("sandboxes")).iter())
+                .find(|node| node.get_text("sandbox") == Some(sandbox_name))
+                .and_then(|node| node.get("workspaces"));
+            let unlisted = matches!(listed, None | Some(&SdkValue::Null));
+            let handle = match &record {
+                Some(record) => {
+                    let id = record.id().unwrap_or(rest);
+                    let named = record.name().or(record.path()).unwrap_or(id);
+                    format!("{sandbox_name}:{named}")
+                }
+                None if hex || unlisted => thing.name.clone(),
+                None => return Err(missing()),
+            };
+            let state = match &record {
+                Some(_) => {
+                    let record = SandboxRecord::from_record(sandbox_name, value);
+                    layerfs_sandbox::status::state::state(home, &record).unwrap_or(State::Ready)
+                }
+                None => State::Ready,
+            };
+            // `diagnose`'s stop set, not `State::blocks`: a busy Sandbox and
+            // one broken for `missing` block; a machine's Stopped arrives as
+            // a Blocked root, and every other Broken reason still probes
+            let blocked = match &state {
+                State::Busy { .. } => Some(BlockedBy {
+                    thing: "sandbox",
+                    handle: sandbox_name.to_owned(),
+                    reason: "busy",
+                }),
+                State::Blocked(by) => Some(by.clone()),
+                State::Broken {
+                    reason: Reason::Missing,
+                    ..
+                } => Some(BlockedBy {
+                    thing: "sandbox",
+                    handle: sandbox_name.to_owned(),
+                    reason: "missing",
+                }),
+                _ => None,
+            };
+            Ok(Located {
+                state: State::Ready,
+                blocked,
+                children: Vec::new(),
+                thing: Some(Thing::new(Kind::Workspace, handle)),
+            })
+        }
     }
 }
 

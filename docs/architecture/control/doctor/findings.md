@@ -97,7 +97,7 @@ A backup can be restored under a new Store name, but identity, schema and data p
 | `project.listed` | Project record exists in home, but Store catalog does not list it (`notice`) | `recorded`, `listed` | `layerfs project delete <store>/<project>` (removes the record only) | `destructive` |
 | `project.data` (`--full`) | Missing or corrupted object/pack reachable from `main` or any Branch head (the first 64 are listed, then a count) | `outcome`, `more` | No fix: replacing the whole Store can discard newer data, PostgreSQL Stores are not restorable by `backup restore`, and an unknown outcome does not establish corruption; never delete the Store | `read` |
 
-## 5. `sandbox.doctor` (`sandbox.*`, 18 checks; the host machine runs 15) & `workspace.*` (2 checks)
+## 5. `sandbox.doctor` (`sandbox.*`, 18 checks; the host machine runs 15) & `workspace.doctor` (`workspace.*`, 2 checks)
 
 Where the fix is `layerfs sandbox remove <x>`, that is the plain call: it refuses a Sandbox that is in use or busy instead of discarding it. No row uses `--force` on `sandbox remove`.
 

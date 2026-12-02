@@ -541,11 +541,11 @@ Python  layerfs.sandbox.doctor(sandbox, *, on_progress=None)
 | call | sends progress; writes one call-log line; MCP `admin` |
 
 Checks one Sandbox: its record, its runtime and its daemon, then each of its
-Workspaces. A Workspace has no doctor of its own: the Sandbox's daemon list
-is read once and each Workspace it lists or the home records is one node,
-`<sandbox>:<name>`, with `workspace.mounted` and `workspace.activity`; a
-failed or uncertain one is an error fixed by `layerfs workspace unmount
-<workspace> --discard --force`. Under a machine that is not ready nothing is
+Workspaces. The Sandbox's daemon list is read once and each Workspace it
+lists or the home records is one node, `<sandbox>:<name>`, with
+`workspace.mounted` and `workspace.activity`; `workspace.doctor` gives one
+Workspace that same node. A failed or uncertain one is an error fixed by
+`layerfs workspace unmount <workspace> --discard --force`. Under a machine that is not ready nothing is
 tried: the Sandbox is `not_checked` with `blocked_by`. A daemon that is not
 ready leaves its Workspaces `not_checked`, blocked by the Sandbox. It
 changes nothing and exits 0 once its report is made. It replaces the shell's

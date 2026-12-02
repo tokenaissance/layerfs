@@ -1,5 +1,5 @@
 // The doctors over the real addon (call surface 2.0): `home.doctor()` and
-// its five siblings are table calls that report and change nothing;
+// its six siblings are table calls that report and change nothing;
 // `home.leftovers()` and `home.prune()` are gone (spec v20: LayerFS removes
 // leftovers itself).
 import { test } from "node:test";
@@ -11,7 +11,7 @@ import layerfs, { table, LayerFSError } from "../../src/index.js";
 
 test("home.doctor reports a home without making it, as a table call", async () => {
   const names = table.filter((spec) => spec.call === "doctor").map((spec) => `${spec.family}.${spec.call}`);
-  assert.deepEqual(names.sort(), ["backup.doctor", "home.doctor", "machine.doctor", "project.doctor", "sandbox.doctor", "store.doctor"]);
+  assert.deepEqual(names.sort(), ["backup.doctor", "home.doctor", "machine.doctor", "project.doctor", "sandbox.doctor", "store.doctor", "workspace.doctor"]);
   const parent = mkdtempSync(join(tmpdir(), "layerfs-node-doctor-"));
   const home = join(parent, "home");
   const report = await layerfs.client({ root: parent }).home.doctor({ detail: true });

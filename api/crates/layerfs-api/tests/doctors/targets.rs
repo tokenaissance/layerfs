@@ -1,4 +1,4 @@
-//! The six doctors (call surface 2.0) against temporary homes, records
+//! The seven doctors (call surface 2.0) against temporary homes, records
 //! only: each answers the one report in its row's shape, short and long; a
 //! thing that is not there is refused; no doctor makes or converts a home;
 //! and one progress event goes out per finished thing. The home's and a
@@ -361,6 +361,7 @@ fn what_is_not_there_is_refused_and_no_home_is_made() {
         ("store.doctor", vec![("store", t("shop"))]),
         ("project.doctor", vec![("project", t("shop/api"))]),
         ("sandbox.doctor", vec![("sandbox", t("sb"))]),
+        ("workspace.doctor", vec![("workspace", t("sb:agent"))]),
         ("backup.doctor", vec![("bucket", t("r2"))]),
     ] {
         let refused = call(&home, name, &pairs).0.unwrap_err();

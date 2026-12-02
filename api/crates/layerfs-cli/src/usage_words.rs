@@ -24,6 +24,7 @@ const DEFAULTS: &[(&str, &str, &str)] = &[
     ("sandbox.files", "byte_length", "262144"),
     ("sandbox.log", "limit", "200"),
     ("workspace.list", "limit", "100"),
+    ("workspace.changes", "limit", "100"),
     ("branch.list", "limit", "100"),
     ("commit.list", "limit", "100"),
     ("commit.diff", "limit", "100"),
@@ -44,6 +45,7 @@ const DEFAULTS: &[(&str, &str, &str)] = &[
 const WORDS: &[(&str, &str)] = &[
     ("access_key", "K"),
     ("at", "C"),
+    ("auth", "A"),
     ("branch", "B"),
     ("bucket", "B"),
     ("call", "C"),

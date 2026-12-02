@@ -415,6 +415,11 @@ export interface WorkspaceChangesOptions extends CallOptions {
   cursor?: string;
 }
 
+/** Options of `workspace.doctor`; an unknown option is refused. */
+export interface WorkspaceDoctorOptions extends CallOptions {
+  on_progress?: ProgressHandler;
+}
+
 /** Options of `machine.list`; an unknown option is refused. */
 export interface MachineListOptions extends CallOptions {
   with?: readonly ("live")[];
@@ -522,6 +527,8 @@ export interface StoreCreateOptions extends CallOptions {
 export interface StoreConnectOptions extends CallOptions {
   user?: string;
   password?: Content;
+  auth?: string;
+  machine?: string;
   synchronous_commit?: string;
   dry_run?: boolean;
 }
@@ -722,6 +729,8 @@ export interface WorkspaceFamily {
   status(workspace: string, options?: WorkspaceStatusOptions): Promise<Result>;
   /** every uncommitted change of a Workspace, one page at a time */
   changes(workspace: string, options?: WorkspaceChangesOptions): Promise<Result>;
+  /** check one Workspace: its mount and its activity in its Sandbox's daemon */
+  doctor(workspace: string, options?: WorkspaceDoctorOptions): Promise<Result>;
 }
 
 export interface MachineFamily {

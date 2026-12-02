@@ -8,8 +8,8 @@
 //! re-exported here. The `branch`, `commit` and `file`
 //! calls reach the Store engine's SDK facade (layerfs-store-service
 //! `methods/`) in the caller's process, the only route for Store calls
-//! (#352 F-020). The six doctors (`home`, `machine`, `store`, `project`,
-//! `sandbox`, `backup doctor`) are table calls of their families that never
+//! (#352 F-020). The seven doctors (`home`, `machine`, `store`, `project`,
+//! `sandbox`, `workspace`, `backup doctor`) are table calls of their families that never
 //! open the home; they share one answer (`dispatch/answer/doctor.rs`), which
 //! is no family.
 #![forbid(unsafe_code)]
@@ -20,7 +20,7 @@ mod families;
 pub mod worker;
 
 use dispatch as machinery;
-// the six doctors' shared answer (`dispatch/answer/doctor.rs`), which each
+// the seven doctors' shared answer (`dispatch/answer/doctor.rs`), which each
 // family's doctor entry names
 use dispatch::answer::doctor;
 use layerfs_home::reply::outcome::Outcome;

@@ -202,7 +202,7 @@
                     <ul><li><span class="node"><b>project</b><code>project doctor</code><i>its record</i><em>Full check reads its data</em></span></li></ul>
                   </li>
                   <li><span class="node"><b>Sandbox</b><code>sandbox doctor</code><i>itself, its daemon, then its Workspaces</i></span>
-                    <ul><li><span class="node"><b>Workspace</b><i>no doctor of its own</i></span></li></ul>
+                    <ul><li><span class="node"><b>Workspace</b><code>workspace doctor</code><i>its mount and activity</i></span></li></ul>
                   </li>
                 </ul>
               </li>
@@ -262,7 +262,7 @@
         <li><b>The mechanism comes first and alone.</b> The dispatcher, the result forms, the list and refusal shapes, the state type and the progress shape are in files every package touches.</li>
         <li><b>Name lists hide in the machinery.</b> <code>scope.rs</code>, <code>platform_policy.rs</code> and <code>render.rs</code> hold call names as strings. They move onto the table entries in the mechanism phase, or every rename collides there.</li>
         <li><b>Shared files that every family touches:</b> the count assert in <code>calls_table.rs</code>, the family list in <code>lib.rs</code>, the generated typings, and <code>profiles.js</code>, which throws on a call it does not classify. Family packages do not regenerate and do not edit the manual; one integrator does, after each merge.</li>
-        <li><b>All six doctors live in <code>layerfs-control</code>.</b> The crate order is home, machine, store, sandbox, control, so a machine doctor cannot sit in the machine crate and still check its Stores.</li>
+        <li><b>All seven doctors live in <code>layerfs-control</code>.</b> The crate order is home, machine, store, sandbox, control, so a machine doctor cannot sit in the machine crate and still check its Stores.</li>
         <li><b>The engine keeps its method names,</b> so a public rename never reaches the engine.</li>
         <li><b>dsh-layerfs moves on one pinned CLI.</b> Its test requires every host call to exist in the pinned table, so each new pin is a flag day for the whole plugin.</li>
       </ul>
@@ -333,7 +333,7 @@
       <div class="tbl"><table style="min-width:680px"><tbody>
         <tr><td class="plain" style="width:16%"><b>Work</b></td><td class="plain"><b>G2:</b> every name-only change in one pass, with no result changes: the four log calls and <code>doctor.fix</code> move, the five renames, <code>name</code> becomes the thing's own word, families go from 12 to 10. The per-family tests are split out of the shared table test here. <b>G3:</b> one doctor report type, one runner with a budget per thing and a progress hook, six doctor entries wired to today's checks; the off-table <code>layerfs doctor</code> goes.</td></tr>
         <tr><td class="plain"><b>Order</b></td><td class="plain">G2 and the control half of G3 run side by side. The six doctor entries land last as one small commit, since they add lines to files G2 owns.</td></tr>
-        <tr><td class="plain"><b>Exit check</b></td><td class="plain">The whole <code>layerfs-api</code> and <code>layerfs-cli</code> test build passes with no result changed by G2. Each of the six doctors answers through the frame with today's checks. <b>Pin 1</b> is built for dsh-layerfs.</td></tr>
+        <tr><td class="plain"><b>Exit check</b></td><td class="plain">The whole <code>layerfs-api</code> and <code>layerfs-cli</code> test build passes with no result changed by G2. Each of the seven doctors answers through the frame with today's checks. <b>Pin 1</b> is built for dsh-layerfs.</td></tr>
         <tr><td class="plain"><b>Size</b></td><td class="plain">M and M, two agents.</td></tr>
       </tbody></table></div>
 

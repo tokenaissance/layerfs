@@ -14,7 +14,7 @@ deletes one test object in the bucket, and a PostgreSQL Store's check records
 what it observed of the connection. When it knows a command that would repair a problem, it prints it as
 `fix`, and you decide whether to run it.
 
-## The six doctors
+## The seven doctors
 
 | Call | Checks |
 | --- | --- |
@@ -23,9 +23,8 @@ what it observed of the connection. When it knows a command that would repair a 
 | `layerfs store doctor <store> [--machine M]` | The Store (record, connection, identity, schema, backups), then each of its projects |
 | `layerfs project doctor <project> [--full]` | The project's record against its Store's own list; `--full` also reads all its data |
 | `layerfs sandbox doctor <sandbox>` | The Sandbox's record and runtime, each of its daemons (one per Store), then each of its Workspaces |
+| `layerfs workspace doctor <workspace>` | One Workspace's mount and activity in its Sandbox's daemon, `<sandbox>:<name>` or its 64-hex id |
 | `layerfs backup doctor <bucket> [--full]` | The bucket's record, credentials and reach; `--full` also writes, reads and deletes one test object |
-
-A Workspace has no doctor of its own; `sandbox doctor` reports on it.
 
 ## Read the answer
 

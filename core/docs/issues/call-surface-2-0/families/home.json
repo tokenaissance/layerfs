@@ -4,7 +4,7 @@
  "old_count": 2,
  "blurb": "The home itself: its state, its call log and the whole-home doctor.",
  "reasons": [
-  "<b>One doctor shape:</b> the six doctors answer the same keys, so a UI draws them with one component and an agent reads them with one rule: <code>{\"ok\":true}</code>, or what was found and what could not be checked.",
+  "<b>One doctor shape:</b> the seven doctors answer the same keys, so a UI draws them with one component and an agent reads them with one rule: <code>{\"ok\":true}</code>, or what was found and what could not be checked.",
   "<b>Why <code>--with tree</code>:</b> a page that shows everything in the home needs one read that contacts nothing. Opening the Doctor page runs no doctor; it reads the tree and shows each thing as not checked.",
   "<b>Why the call log lives here:</b> it is the home's own file. A machine's and a Sandbox's logs are read from their own families."
  ],

@@ -1,4 +1,4 @@
-# The six doctors
+# The seven doctors
 
 > **Status:** Current general guide for the LayerFS 2.0 call surface. Part of
 > the `layerfs-js-sdk` skill. There is no `doctor` family and no
@@ -14,13 +14,14 @@ machine.doctor(machine, { on_progress })         // the machine, then each Store
 store.doctor(store, { machine, on_progress })    // the Store, then each of its projects
 project.doctor(project, { full, on_progress })   // the record against the Store's own list; full reads its data
 sandbox.doctor(sandbox, { on_progress })         // record, runtime, daemon; then each of its Workspaces
+workspace.doctor(workspace, { on_progress })     // one Workspace: its mount and activity
 backup.doctor(bucket, { full })                  // the bucket's record and reach; full writes and reads one object
 ```
 
 A doctor checks one thing and changes nothing: it takes no lock, writes no
 record, removes no stale lease and starts no machine. It checks its own
-thing, then each thing on it, shallowly. A Workspace has no doctor of its
-own: `sandbox.doctor` gives each one a node.
+thing, then each thing on it, shallowly. `workspace.doctor` gives one
+Workspace the same node `sandbox.doctor` gives it in its tree.
 
 ## The report
 

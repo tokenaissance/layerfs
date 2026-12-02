@@ -1,4 +1,4 @@
-//! The one runner of the six doctors (call surface 2.0). A doctor checks
+//! The one runner of the seven doctors (call surface 2.0). A doctor checks
 //! its own thing, then gives each thing directly on it a shallow check
 //! (that kind's own checks without its Full-only ones, nothing beneath).
 //! Each thing runs under its own time budget and sends one progress event
@@ -118,6 +118,10 @@ pub struct Located {
     pub blocked: Option<BlockedBy>,
     /// The things directly on it, each with its state.
     pub children: Vec<(Thing, State)>,
+    /// The handle `locate` resolved the ask to, when it is not the ask
+    /// itself (a Workspace's 64-hex id canonicalised to its record's name):
+    /// the root node and its `self` event carry it.
+    pub thing: Option<Thing>,
 }
 
 /// The kinds a runner calls, and how it finds a thing and what is on it.
@@ -158,6 +162,7 @@ pub fn run_with(
     events: &mut Events<'_>,
 ) -> Result<Report, SdkRefusal> {
     let located = (registry.locate)(home, &root)?;
+    let resolved = located.thing.clone().unwrap_or_else(|| root.clone());
     let events = RefCell::new(events);
     let progress = |phase: &str, done: u64, total: u64| {
         let count = |n: u64| Some(i64::try_from(n).unwrap_or(i64::MAX));
@@ -166,7 +171,7 @@ pub fn run_with(
     let mut tree = visit(
         registry,
         home,
-        &root,
+        &resolved,
         options.full,
         (&located.state, located.blocked.as_ref()),
         (options, &progress),

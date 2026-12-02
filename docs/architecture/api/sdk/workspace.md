@@ -39,6 +39,7 @@ The `workspace` calls: list mounted Workspaces, mount a Branch as a writable tre
 | [`workspace.commit`](#workspacecommit) | `{ commit }` | `work` |
 | [`workspace.unmount`](#workspaceunmount) | `{ ok }` | `admin` |
 | [`workspace.status`](#workspacestatus) | `{ changes }` | `work` |
+| [`workspace.doctor`](#workspacedoctor) | `{ ok }`, or `findings` and `not_checked` | `admin` |
 
 A Workspace is named by its handle `<sandbox>:<name>`, the `workspace`
 `mount` answers; every other `workspace` call takes it. The path form of the
@@ -592,6 +593,49 @@ was not found. A base file changed and then removed can be listed twice,
 listed is the change. Like `status`, it is answered while a `sandbox
 create` or `remove` holds the Sandbox and starts no machine; a worker of an
 older build answers one status read with no `next_cursor`.
+
+### workspace.doctor
+
+Check one Workspace: its mount and its activity in its Sandbox's daemon.
+
+```text
+CLI     layerfs workspace doctor <workspace> [--progress]
+Node    await layerfs.workspace.doctor(workspace, { on_progress })
+Python  layerfs.workspace.doctor(workspace, *, on_progress=None)
+```
+
+| Argument | Kind | Rule |
+| --- | --- | --- |
+| `workspace` | text | the handle `<sandbox>:<name>` that `workspace mount` answers, or the Workspace's 64-hex id |
+| `on_progress` option | function |  |
+
+| Answer | Keys |
+| --- | --- |
+| short | each when set: `ok`, `findings`, `not_checked` |
+| long | `ok, findings, not_checked, status, counts, observed_at, tree` |
+| `findings[]` short | `<thing>`, `check`, `severity`, `message`; when set: `fix`, `from` |
+| `findings[]` long | `<thing>, check, severity, message, fix, from, evidence` |
+| `not_checked[]` short | `<thing>`; when set: `check`, `blocked_by`, `reason` |
+| `not_checked[]` long | `<thing>, check, blocked_by, reason` |
+| call | sends progress; writes one call-log line; MCP `admin` |
+
+Its two checks, `workspace.mounted` and `workspace.activity`, are the node
+`sandbox.doctor` gives the same Workspace, byte for byte: the call observes
+the Sandbox the way that doctor does (its record, its route and its daemons'
+merged list, through a saved forward or the machine's worker), then answers
+the one node. A Workspace its daemon does not list is an error fixed by
+`layerfs workspace unmount <workspace> --discard --force`; one it never
+records and does not list is an error with no fix. Under a machine that is
+not ready nothing is tried: the answer is one `not_checked` entry with
+`blocked_by`. The whole walk has the Workspace kind's own 10 s budget, so a
+daemon that answers `sandbox.doctor` (30 s) inside 10 s and a slow one may
+diverge. `on_progress` sends one event, the Workspace (`self`); there is no
+`workspaces` phase. It changes nothing and exits 0 once its report is made.
+
+```console
+$ layerfs workspace doctor tests:agent
+{"ok":true}
+```
 
 ## Family errors
 

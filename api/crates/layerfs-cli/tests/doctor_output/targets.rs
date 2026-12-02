@@ -1,4 +1,4 @@
-//! The six doctors on the command line (call surface 2.0): their help, a
+//! The seven doctors on the command line (call surface 2.0): their help, a
 //! wrong command line and a thing that is not there never make a home, and
 //! each doctor answers without making one.
 use std::path::PathBuf;
@@ -46,6 +46,10 @@ fn each_doctor_s_help_is_home_free() {
             "layerfs sandbox doctor <sandbox>",
         ),
         (
+            &["workspace", "doctor", "--help"],
+            "layerfs workspace doctor <workspace>",
+        ),
+        (
             &["backup", "doctor", "--help"],
             "layerfs backup doctor <bucket>",
         ),
@@ -72,6 +76,7 @@ fn wrong_command_lines_are_usage_errors_without_effects() {
         &["sandbox", "doctor", "a", "b"],
         &["backup", "doctor", "r2", "--write-test"],
         &["backup", "doctor", "r2", "--progress"],
+        &["workspace", "doctor", "a", "--full"],
     ] {
         let out = layerfs(&root, args);
         assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
@@ -94,6 +99,7 @@ fn each_doctor_answers_or_refuses_without_making_a_home() {
         &["store", "doctor", "missing"],
         &["project", "doctor", "missing/p"],
         &["sandbox", "doctor", "missing"],
+        &["workspace", "doctor", "sb:missing"],
         &["backup", "doctor", "missing"],
     ] {
         let out = layerfs(&root, args);

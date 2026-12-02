@@ -2,7 +2,7 @@
 
 > **Status:** Current architecture guide for LayerFS 2.0.0; maintained with the source.
 
-The public surface: the `layerfs-api` call table with its one dispatcher, and the front ends (the `layerfs` command, Node, Python and a local MCP server) that expose its 85 calls in ten families with the same names and arguments (the MCP server lists 17 of them in its `work` profile and all 85 in `admin`).
+The public surface: the `layerfs-api` call table with its one dispatcher, and the front ends (the `layerfs` command, Node, Python and a local MCP server) that expose its 86 calls in ten families with the same names and arguments (the MCP server lists 17 of them in its `work` profile and all 86 in `admin`).
 
 | | |
 | --- | --- |
@@ -35,7 +35,7 @@ The public surface: the `layerfs-api` call table with its one dispatcher, and th
 | Part | What it holds | Source |
 | --- | --- | --- |
 | `families()` | the ten families in help order: `home`, `project`, `branch`, `commit`, `file`, `sandbox`, `workspace`, `machine`, `store`, `backup` | [`lib.rs`](../../../api/crates/layerfs-api/src/lib.rs) |
-| `calls/` | the table types, argument checks, folder scope, dispatcher, argv rendering, key casing, the short and long answer forms, refusals, text form, platform policy and call context; `calls/doctor/` holds the six doctors' shared answer, which is no family | [`dispatch/`](../../../api/crates/layerfs-api/src/dispatch), [Calls](calls/README.md) |
+| `calls/` | the table types, argument checks, folder scope, dispatcher, argv rendering, key casing, the short and long answer forms, refusals, text form, platform policy and call context; `calls/doctor/` holds the seven doctors' shared answer, which is no family | [`dispatch/`](../../../api/crates/layerfs-api/src/dispatch), [Calls](calls/README.md) |
 | `<family>/` | one file per call, `<family>/<call>.rs`; the family's `mod.rs` lists them in help order. Each `run` builds one typed request and calls one control-crate function | [`src/`](../../../api/crates/layerfs-api/src), [SDK](sdk/README.md) |
 | Entry points | `calls()`, `find`, `table_json`, `call`, `call_scoped`, `call_json` | [`lib.rs`](../../../api/crates/layerfs-api/src/lib.rs) |
 | Re-exports | the control-crate paths the front ends need (`home`, `worker`, `daemon`, `ProjectApi`, `WorkspaceApi`), so front ends reach control through this crate | [`lib.rs`](../../../api/crates/layerfs-api/src/lib.rs) |
@@ -57,7 +57,7 @@ give each call's own arguments, answer and errors.
 | Uncertainty | `Unknown`, and a refusal with `attempted: true` (a field beside `error`, also in the long form's `detail`), mean the outcome is not known; `Unresolved` blocks later calls on that entity. Read state with `get`, `list` or `status` before acting again | [Uncertain outcomes](calls/errors-and-events.md#uncertain-outcomes) |
 | One attempt | a call runs once; nothing retries, refreshes or replays it | [`run/call.rs`](../../../api/crates/layerfs-api/src/dispatch/run/call.rs) |
 | Paging | every list (15 calls) takes `--limit N --cursor C` and answers `{ items, next_cursor }`; pass `next_cursor` back as `cursor`, and a null `next_cursor` is the last page. `limit` is at most 1000 (default 100, 200 for a log). `file.read` and `file.blame` page by a line window (`line`, `limit`) | [`dispatch/table.rs`](../../../api/crates/layerfs-api/src/dispatch/table.rs) `CURSOR`, [`cursor.rs`](../../../control/crates/layerfs-home/src/reply/cursor.rs) |
-| Events | `on_progress` (19 calls, `--progress` in the CLI), each event `{ phase, done, total }`, and `workspace.exec`'s `stdout`/`stderr` functions receive events before the call answers; an event never means the call finished | [Errors and events](calls/errors-and-events.md) |
+| Events | `on_progress` (21 calls, `--progress` in the CLI), each event `{ phase, done, total }`, and `workspace.exec`'s `stdout`/`stderr` functions receive events before the call answers; an event never means the call finished | [Errors and events](calls/errors-and-events.md) |
 | Home | found in the LayerFS root: the root explicitly named, else `LAYERFS_ROOT`, else `$HOME/.layerfs` (absolute); the home is `<root>/home`, or the root while it holds `layerfs.json` | [`run/call.rs`](../../../api/crates/layerfs-api/src/dispatch/run/call.rs) `home` |
 | Scope | a client may be bound to one project, folder and Branch namespace: out-of-scope calls are `InvalidInput`, paths are relative to the folder and Branch names to the namespace | [`guard/scope.rs`](../../../api/crates/layerfs-api/src/dispatch/guard/scope.rs), [folder scope](calls/README.md#folder-scope) |
 | Call log | every call whose entry is not `quiet` (nine: `home.get`, `home.log`, `home.clear_log`, `home.move`, and the polled `sandbox.files`, `sandbox.log`, `machine.stats`, `machine.files`, `machine.log`) writes one line to `<home>/trace/calls.jsonl` when it ends (not with `LAYERFS_LOGS=0`) | [the call log](calls/README.md#the-call-log) |
@@ -84,7 +84,7 @@ give each call's own arguments, answer and errors.
 
 | Test or example | Command | Platform | Shows |
 | --- | --- | --- | --- |
-| [`table.rs`](../../../api/crates/layerfs-api/tests/calls/table.rs) | `cargo +1.85.1 test --locked -p layerfs-api --test calls table` | any Unix host | 85 calls in ten families; one source file per call; refusals before any effect |
+| [`table.rs`](../../../api/crates/layerfs-api/tests/calls/table.rs) | `cargo +1.86.1 test --locked -p layerfs-api --test calls table` | any Unix host | 86 calls in ten families; one source file per call; refusals before any effect |
 | [`coverage.test.mjs`](../../../api/node/test/drift/coverage.test.mjs) | `node --test api/node/test/drift/coverage.test.mjs` | macOS or Linux, with the built addon, Python module and CLI | every front end matches the table |
 | [`file-history.mjs`](../../../api/node/examples/file-history.mjs) | `node api/node/examples/file-history.mjs` | macOS or Linux, with the built addon | a Store, Init, file writes and history reads |
 
