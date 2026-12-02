@@ -1,0 +1,10 @@
+guard audit: 94405 guarded transitions checked over 11 plan scenarios
+  lost phase path: scan_begin(sel=1,machine) -> scan_tombstone(gen=1) -> scan_reread(complete-empty, seal) -> scan_phase(gen=1)
+  guards: scan_phase needs fresh_read=complete-empty, the same-generation tombstone and the same-generation Store seal (9958 phase transitions);
+          post_phase_mount and a mid-scan registration are refused by the seal (165664 refusals); an unsealed one is admitted only on the labelled legacy seed (4 placed + 4 place-less admitted, seeded=True);
+          mount-path coverage (round-28): placed/fallback=42679, placed/one-message=42679, place-less/fallback=37575, place-less/one-message=37575;
+          the sealed skip path deletes without a step-3 read (2475 deletes, all with seal+tombstone);
+          the legacy reset fires 4 time(s) and sets confirmed-stopped;
+          store-read-uncertain needs retries>=2 and a failed/deadlined read;
+          intent-live/place-less needs a complete non-empty read.
+  PASS: no guarded transition was reachable without its guard.

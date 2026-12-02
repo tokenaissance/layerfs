@@ -1,0 +1,57 @@
+A          plain                CLOSED  (states=35, depth=10)
+A          inflight             CLOSED  (states=35, depth=9)
+A          crashed_after_phase  CLOSED  (states=20, depth=7)
+A          waiter_at_scan       CLOSED  (states=1, depth=0)
+A4         plain                OPEN    INV2: registration committed between the fresh read and the deletes
+    reg_begin -> reg_skip_name_lock -> reg_read_seal(absent) -> scan_begin -> scan_seal(read=empty) -> reg_insert_commit -> <violation>
+A4         inflight             OPEN    INV2: registration committed between the fresh read and the deletes
+    reg_skip_name_lock -> reg_read_seal(absent) -> scan_begin -> scan_seal(read=empty) -> reg_insert_commit -> <violation>
+A4         crashed_after_phase  CLOSED  (states=20, depth=7)
+A4         waiter_at_scan       CLOSED  (states=1, depth=0)
+A-skip     plain                CLOSED  (states=35, depth=10)
+A-skip     inflight             CLOSED  (states=35, depth=9)
+A-skip     crashed_after_phase  CLOSED  (states=32, depth=7)
+A-skip     waiter_at_scan       CLOSED  (states=1, depth=0)
+A-sqlite   plain                CLOSED  (states=18, depth=5)
+A-sqlite   inflight             CLOSED  (states=18, depth=6)
+A-sqlite   crashed_after_phase  CLOSED  (states=3, depth=1)
+A-sqlite   waiter_at_scan       CLOSED  (states=1, depth=0)
+B          plain                OPEN    INV3: intents-ended marker beside a live intent
+    reg_begin -> scan_begin -> scan_fresh_read -> scan_phase(intents-ended) -> scan_delete_records -> scan_unlock -> reg_take_name_shared -> reg_read_no_seal -> reg_insert_commit -> <violation>
+B          inflight             OPEN    INV3: intents-ended marker beside a live intent
+    scan_begin -> scan_fresh_read -> scan_phase(intents-ended) -> scan_delete_records -> scan_unlock -> reg_take_name_shared -> reg_read_no_seal -> reg_insert_commit -> <violation>
+B          crashed_after_phase  OPEN    INV3: intents-ended marker beside a live intent
+    reg_begin -> reg_take_name_shared -> reg_read_no_seal -> reg_insert_commit -> <violation>
+B          waiter_at_scan       OPEN    INV3: intents-ended marker beside a live intent
+    scan_fresh_read -> scan_phase(intents-ended) -> scan_delete_records -> scan_unlock -> reg_wake_name_shared -> reg_read_no_seal -> reg_insert_commit -> <violation>
+B-wait     plain                OPEN    INV3: intents-ended marker beside a live intent
+    reg_begin -> scan_begin -> scan_fresh_read -> scan_phase(intents-ended) -> scan_delete_records -> scan_unlock -> reg_take_name_shared -> reg_read_no_seal -> reg_insert_commit -> <violation>
+B-wait     inflight             OPEN    INV3: intents-ended marker beside a live intent
+    scan_begin -> scan_fresh_read -> scan_phase(intents-ended) -> scan_delete_records -> scan_unlock -> reg_take_name_shared -> reg_read_no_seal -> reg_insert_commit -> <violation>
+B-wait     crashed_after_phase  OPEN    INV3: intents-ended marker beside a live intent
+    reg_begin -> reg_take_name_shared -> reg_read_no_seal -> reg_insert_commit -> <violation>
+B-wait     waiter_at_scan       OPEN    INV3: intents-ended marker beside a live intent
+    scan_fresh_read -> scan_phase(intents-ended) -> scan_delete_records -> scan_unlock -> reg_wake_name_shared -> reg_read_no_seal -> reg_insert_commit -> <violation>
+B-sqlite   plain                OPEN    INV2: registration committed between the fresh read and the deletes
+    reg_begin -> reg_no_home_lock -> scan_begin(home flock) -> scan_fresh_read -> reg_insert_commit(no seal) -> <violation>
+B-sqlite   inflight             OPEN    INV2: registration committed between the fresh read and the deletes
+    reg_no_home_lock -> scan_begin(home flock) -> scan_fresh_read -> reg_insert_commit(no seal) -> <violation>
+B-sqlite   crashed_after_phase  OPEN    INV3: intents-ended marker beside a live intent
+    reg_begin -> reg_no_home_lock -> reg_insert_commit(no seal) -> <violation>
+B-sqlite   waiter_at_scan       CLOSED  (states=6, depth=5)
+B-null     plain                OPEN    INV2: registration committed between the fresh read and the deletes
+    reg_begin -> reg_skip_name_lock -> reg_read_no_seal -> scan_begin -> scan_fresh_read -> reg_insert_commit -> <violation>
+B-null     inflight             OPEN    INV2: registration committed between the fresh read and the deletes
+    reg_skip_name_lock -> reg_read_no_seal -> scan_begin -> scan_fresh_read -> reg_insert_commit -> <violation>
+B-null     crashed_after_phase  OPEN    INV3: intents-ended marker beside a live intent
+    reg_begin -> reg_skip_name_lock -> reg_read_no_seal -> reg_insert_commit -> <violation>
+B-null     waiter_at_scan       OPEN    INV3: intents-ended marker beside a live intent
+    scan_fresh_read -> scan_phase(intents-ended) -> scan_delete_records -> scan_unlock -> reg_wake_name_shared -> reg_read_no_seal -> reg_insert_commit -> <violation>
+B-skip     plain                OPEN    INV3: intents-ended marker beside a live intent
+    reg_begin -> scan_begin -> scan_fresh_read -> scan_phase(intents-ended) -> scan_delete_records -> scan_unlock -> reg_take_name_shared -> reg_read_no_seal -> reg_insert_commit -> <violation>
+B-skip     inflight             OPEN    INV3: intents-ended marker beside a live intent
+    scan_begin -> scan_fresh_read -> scan_phase(intents-ended) -> scan_delete_records -> scan_unlock -> reg_take_name_shared -> reg_read_no_seal -> reg_insert_commit -> <violation>
+B-skip     crashed_after_phase  OPEN    INV3: intents-ended marker beside a live intent
+    reg_begin -> reg_take_name_shared -> reg_read_no_seal -> reg_insert_commit -> <violation>
+B-skip     waiter_at_scan       OPEN    INV3: intents-ended marker beside a live intent
+    scan_fresh_read -> scan_phase(intents-ended) -> scan_delete_records -> scan_unlock -> reg_wake_name_shared -> reg_read_no_seal -> reg_insert_commit -> <violation>

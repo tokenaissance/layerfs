@@ -1,0 +1,680 @@
+[
+  {
+    "variant": "A",
+    "seed": "plain",
+    "closed": true,
+    "explored": 35,
+    "depth": 10
+  },
+  {
+    "variant": "A",
+    "seed": "inflight",
+    "closed": true,
+    "explored": 35,
+    "depth": 9
+  },
+  {
+    "variant": "A",
+    "seed": "crashed_after_phase",
+    "closed": true,
+    "explored": 20,
+    "depth": 7
+  },
+  {
+    "variant": "A",
+    "seed": "waiter_at_scan",
+    "closed": true,
+    "explored": 1,
+    "depth": 0
+  },
+  {
+    "variant": "A4",
+    "seed": "plain",
+    "closed": false,
+    "explored": 23,
+    "depth": 6,
+    "invariant": "INV2",
+    "detail": "registration committed between the fresh read and the deletes",
+    "actions": [
+      "reg_begin",
+      "reg_skip_name_lock",
+      "reg_read_seal(absent)",
+      "scan_begin",
+      "scan_seal(read=empty)",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=inflight lock=free scan=idle fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=ready lock=free scan=idle fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=read lock=free scan=idle fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=read lock=exclusive scan=sealtx fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=read lock=free scan=read fresh=empty seal=committed intent=False phase=False records=True tag=-",
+      "reg=committed lock=free scan=read fresh=empty seal=committed intent=True phase=False records=True tag=window",
+      "reg=committed lock=free scan=read fresh=empty seal=committed intent=True phase=False records=True tag=window"
+    ]
+  },
+  {
+    "variant": "A4",
+    "seed": "inflight",
+    "closed": false,
+    "explored": 19,
+    "depth": 5,
+    "invariant": "INV2",
+    "detail": "registration committed between the fresh read and the deletes",
+    "actions": [
+      "reg_skip_name_lock",
+      "reg_read_seal(absent)",
+      "scan_begin",
+      "scan_seal(read=empty)",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=ready lock=free scan=idle fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=read lock=free scan=idle fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=read lock=exclusive scan=sealtx fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=read lock=free scan=read fresh=empty seal=committed intent=False phase=False records=True tag=-",
+      "reg=committed lock=free scan=read fresh=empty seal=committed intent=True phase=False records=True tag=window",
+      "reg=committed lock=free scan=read fresh=empty seal=committed intent=True phase=False records=True tag=window"
+    ]
+  },
+  {
+    "variant": "A4",
+    "seed": "crashed_after_phase",
+    "closed": true,
+    "explored": 20,
+    "depth": 7
+  },
+  {
+    "variant": "A4",
+    "seed": "waiter_at_scan",
+    "closed": true,
+    "explored": 1,
+    "depth": 0
+  },
+  {
+    "variant": "A-skip",
+    "seed": "plain",
+    "closed": true,
+    "explored": 35,
+    "depth": 10
+  },
+  {
+    "variant": "A-skip",
+    "seed": "inflight",
+    "closed": true,
+    "explored": 35,
+    "depth": 9
+  },
+  {
+    "variant": "A-skip",
+    "seed": "crashed_after_phase",
+    "closed": true,
+    "explored": 32,
+    "depth": 7
+  },
+  {
+    "variant": "A-skip",
+    "seed": "waiter_at_scan",
+    "closed": true,
+    "explored": 1,
+    "depth": 0
+  },
+  {
+    "variant": "A-sqlite",
+    "seed": "plain",
+    "closed": true,
+    "explored": 18,
+    "depth": 5
+  },
+  {
+    "variant": "A-sqlite",
+    "seed": "inflight",
+    "closed": true,
+    "explored": 18,
+    "depth": 6
+  },
+  {
+    "variant": "A-sqlite",
+    "seed": "crashed_after_phase",
+    "closed": true,
+    "explored": 3,
+    "depth": 1
+  },
+  {
+    "variant": "A-sqlite",
+    "seed": "waiter_at_scan",
+    "closed": true,
+    "explored": 1,
+    "depth": 0
+  },
+  {
+    "variant": "B",
+    "seed": "plain",
+    "closed": false,
+    "explored": 33,
+    "depth": 9,
+    "invariant": "INV3",
+    "detail": "intents-ended marker beside a live intent",
+    "actions": [
+      "reg_begin",
+      "scan_begin",
+      "scan_fresh_read",
+      "scan_phase(intents-ended)",
+      "scan_delete_records",
+      "scan_unlock",
+      "reg_take_name_shared",
+      "reg_read_no_seal",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=inflight lock=free scan=idle fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=inflight lock=exclusive scan=locked fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=inflight lock=exclusive scan=read fresh=empty seal=none intent=False phase=False records=True tag=-",
+      "reg=inflight lock=exclusive scan=phased fresh=empty seal=none intent=False phase=True records=True tag=-",
+      "reg=inflight lock=exclusive scan=deleted fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=inflight lock=free scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=holds lock=shared scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=read lock=shared scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=committed lock=free scan=done fresh=empty seal=none intent=True phase=True records=False tag=after_delete",
+      "reg=committed lock=free scan=done fresh=empty seal=none intent=True phase=True records=False tag=after_delete"
+    ]
+  },
+  {
+    "variant": "B",
+    "seed": "inflight",
+    "closed": false,
+    "explored": 33,
+    "depth": 8,
+    "invariant": "INV3",
+    "detail": "intents-ended marker beside a live intent",
+    "actions": [
+      "scan_begin",
+      "scan_fresh_read",
+      "scan_phase(intents-ended)",
+      "scan_delete_records",
+      "scan_unlock",
+      "reg_take_name_shared",
+      "reg_read_no_seal",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=inflight lock=exclusive scan=locked fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=inflight lock=exclusive scan=read fresh=empty seal=none intent=False phase=False records=True tag=-",
+      "reg=inflight lock=exclusive scan=phased fresh=empty seal=none intent=False phase=True records=True tag=-",
+      "reg=inflight lock=exclusive scan=deleted fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=inflight lock=free scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=holds lock=shared scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=read lock=shared scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=committed lock=free scan=done fresh=empty seal=none intent=True phase=True records=False tag=after_delete",
+      "reg=committed lock=free scan=done fresh=empty seal=none intent=True phase=True records=False tag=after_delete"
+    ]
+  },
+  {
+    "variant": "B",
+    "seed": "crashed_after_phase",
+    "closed": false,
+    "explored": 11,
+    "depth": 4,
+    "invariant": "INV3",
+    "detail": "intents-ended marker beside a live intent",
+    "actions": [
+      "reg_begin",
+      "reg_take_name_shared",
+      "reg_read_no_seal",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=inflight lock=free scan=crashed fresh=- seal=none intent=False phase=True records=True tag=-",
+      "reg=holds lock=shared scan=crashed fresh=- seal=none intent=False phase=True records=True tag=-",
+      "reg=read lock=shared scan=crashed fresh=- seal=none intent=False phase=True records=True tag=-",
+      "reg=committed lock=free scan=crashed fresh=- seal=none intent=True phase=True records=True tag=before",
+      "reg=committed lock=free scan=crashed fresh=- seal=none intent=True phase=True records=True tag=before"
+    ]
+  },
+  {
+    "variant": "B",
+    "seed": "waiter_at_scan",
+    "closed": false,
+    "explored": 8,
+    "depth": 7,
+    "invariant": "INV3",
+    "detail": "intents-ended marker beside a live intent",
+    "actions": [
+      "scan_fresh_read",
+      "scan_phase(intents-ended)",
+      "scan_delete_records",
+      "scan_unlock",
+      "reg_wake_name_shared",
+      "reg_read_no_seal",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=waiting lock=exclusive scan=read fresh=empty seal=none intent=False phase=False records=True tag=-",
+      "reg=waiting lock=exclusive scan=phased fresh=empty seal=none intent=False phase=True records=True tag=-",
+      "reg=waiting lock=exclusive scan=deleted fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=waiting lock=free scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=holds lock=shared scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=read lock=shared scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=committed lock=free scan=done fresh=empty seal=none intent=True phase=True records=False tag=after_delete",
+      "reg=committed lock=free scan=done fresh=empty seal=none intent=True phase=True records=False tag=after_delete"
+    ]
+  },
+  {
+    "variant": "B-wait",
+    "seed": "plain",
+    "closed": false,
+    "explored": 33,
+    "depth": 9,
+    "invariant": "INV3",
+    "detail": "intents-ended marker beside a live intent",
+    "actions": [
+      "reg_begin",
+      "scan_begin",
+      "scan_fresh_read",
+      "scan_phase(intents-ended)",
+      "scan_delete_records",
+      "scan_unlock",
+      "reg_take_name_shared",
+      "reg_read_no_seal",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=inflight lock=free scan=idle fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=inflight lock=exclusive scan=locked fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=inflight lock=exclusive scan=read fresh=empty seal=none intent=False phase=False records=True tag=-",
+      "reg=inflight lock=exclusive scan=phased fresh=empty seal=none intent=False phase=True records=True tag=-",
+      "reg=inflight lock=exclusive scan=deleted fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=inflight lock=free scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=holds lock=shared scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=read lock=shared scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=committed lock=free scan=done fresh=empty seal=none intent=True phase=True records=False tag=after_delete",
+      "reg=committed lock=free scan=done fresh=empty seal=none intent=True phase=True records=False tag=after_delete"
+    ]
+  },
+  {
+    "variant": "B-wait",
+    "seed": "inflight",
+    "closed": false,
+    "explored": 32,
+    "depth": 8,
+    "invariant": "INV3",
+    "detail": "intents-ended marker beside a live intent",
+    "actions": [
+      "scan_begin",
+      "scan_fresh_read",
+      "scan_phase(intents-ended)",
+      "scan_delete_records",
+      "scan_unlock",
+      "reg_take_name_shared",
+      "reg_read_no_seal",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=inflight lock=exclusive scan=locked fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=inflight lock=exclusive scan=read fresh=empty seal=none intent=False phase=False records=True tag=-",
+      "reg=inflight lock=exclusive scan=phased fresh=empty seal=none intent=False phase=True records=True tag=-",
+      "reg=inflight lock=exclusive scan=deleted fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=inflight lock=free scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=holds lock=shared scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=read lock=shared scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=committed lock=free scan=done fresh=empty seal=none intent=True phase=True records=False tag=after_delete",
+      "reg=committed lock=free scan=done fresh=empty seal=none intent=True phase=True records=False tag=after_delete"
+    ]
+  },
+  {
+    "variant": "B-wait",
+    "seed": "crashed_after_phase",
+    "closed": false,
+    "explored": 11,
+    "depth": 4,
+    "invariant": "INV3",
+    "detail": "intents-ended marker beside a live intent",
+    "actions": [
+      "reg_begin",
+      "reg_take_name_shared",
+      "reg_read_no_seal",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=inflight lock=free scan=crashed fresh=- seal=none intent=False phase=True records=True tag=-",
+      "reg=holds lock=shared scan=crashed fresh=- seal=none intent=False phase=True records=True tag=-",
+      "reg=read lock=shared scan=crashed fresh=- seal=none intent=False phase=True records=True tag=-",
+      "reg=committed lock=free scan=crashed fresh=- seal=none intent=True phase=True records=True tag=before",
+      "reg=committed lock=free scan=crashed fresh=- seal=none intent=True phase=True records=True tag=before"
+    ]
+  },
+  {
+    "variant": "B-wait",
+    "seed": "waiter_at_scan",
+    "closed": false,
+    "explored": 8,
+    "depth": 7,
+    "invariant": "INV3",
+    "detail": "intents-ended marker beside a live intent",
+    "actions": [
+      "scan_fresh_read",
+      "scan_phase(intents-ended)",
+      "scan_delete_records",
+      "scan_unlock",
+      "reg_wake_name_shared",
+      "reg_read_no_seal",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=waiting lock=exclusive scan=read fresh=empty seal=none intent=False phase=False records=True tag=-",
+      "reg=waiting lock=exclusive scan=phased fresh=empty seal=none intent=False phase=True records=True tag=-",
+      "reg=waiting lock=exclusive scan=deleted fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=waiting lock=free scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=holds lock=shared scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=read lock=shared scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=committed lock=free scan=done fresh=empty seal=none intent=True phase=True records=False tag=after_delete",
+      "reg=committed lock=free scan=done fresh=empty seal=none intent=True phase=True records=False tag=after_delete"
+    ]
+  },
+  {
+    "variant": "B-sqlite",
+    "seed": "plain",
+    "closed": false,
+    "explored": 16,
+    "depth": 5,
+    "invariant": "INV2",
+    "detail": "registration committed between the fresh read and the deletes",
+    "actions": [
+      "reg_begin",
+      "reg_no_home_lock",
+      "scan_begin(home flock)",
+      "scan_fresh_read",
+      "reg_insert_commit(no seal)",
+      "<violation>"
+    ],
+    "states": [
+      "reg=inflight lock=free scan=idle fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=ready lock=free scan=idle fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=ready lock=exclusive scan=locked fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=ready lock=exclusive scan=read fresh=empty seal=none intent=False phase=False records=True tag=-",
+      "reg=committed lock=exclusive scan=read fresh=empty seal=none intent=True phase=False records=True tag=window",
+      "reg=committed lock=exclusive scan=read fresh=empty seal=none intent=True phase=False records=True tag=window"
+    ]
+  },
+  {
+    "variant": "B-sqlite",
+    "seed": "inflight",
+    "closed": false,
+    "explored": 13,
+    "depth": 4,
+    "invariant": "INV2",
+    "detail": "registration committed between the fresh read and the deletes",
+    "actions": [
+      "reg_no_home_lock",
+      "scan_begin(home flock)",
+      "scan_fresh_read",
+      "reg_insert_commit(no seal)",
+      "<violation>"
+    ],
+    "states": [
+      "reg=ready lock=free scan=idle fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=ready lock=exclusive scan=locked fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=ready lock=exclusive scan=read fresh=empty seal=none intent=False phase=False records=True tag=-",
+      "reg=committed lock=exclusive scan=read fresh=empty seal=none intent=True phase=False records=True tag=window",
+      "reg=committed lock=exclusive scan=read fresh=empty seal=none intent=True phase=False records=True tag=window"
+    ]
+  },
+  {
+    "variant": "B-sqlite",
+    "seed": "crashed_after_phase",
+    "closed": false,
+    "explored": 4,
+    "depth": 3,
+    "invariant": "INV3",
+    "detail": "intents-ended marker beside a live intent",
+    "actions": [
+      "reg_begin",
+      "reg_no_home_lock",
+      "reg_insert_commit(no seal)",
+      "<violation>"
+    ],
+    "states": [
+      "reg=inflight lock=free scan=crashed fresh=- seal=none intent=False phase=True records=True tag=-",
+      "reg=ready lock=free scan=crashed fresh=- seal=none intent=False phase=True records=True tag=-",
+      "reg=committed lock=free scan=crashed fresh=- seal=none intent=True phase=True records=True tag=before",
+      "reg=committed lock=free scan=crashed fresh=- seal=none intent=True phase=True records=True tag=before"
+    ]
+  },
+  {
+    "variant": "B-sqlite",
+    "seed": "waiter_at_scan",
+    "closed": true,
+    "explored": 6,
+    "depth": 5
+  },
+  {
+    "variant": "B-null",
+    "seed": "plain",
+    "closed": false,
+    "explored": 22,
+    "depth": 6,
+    "invariant": "INV2",
+    "detail": "registration committed between the fresh read and the deletes",
+    "actions": [
+      "reg_begin",
+      "reg_skip_name_lock",
+      "reg_read_no_seal",
+      "scan_begin",
+      "scan_fresh_read",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=inflight lock=free scan=idle fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=ready lock=free scan=idle fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=read lock=free scan=idle fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=read lock=exclusive scan=locked fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=read lock=exclusive scan=read fresh=empty seal=none intent=False phase=False records=True tag=-",
+      "reg=committed lock=exclusive scan=read fresh=empty seal=none intent=True phase=False records=True tag=window",
+      "reg=committed lock=exclusive scan=read fresh=empty seal=none intent=True phase=False records=True tag=window"
+    ]
+  },
+  {
+    "variant": "B-null",
+    "seed": "inflight",
+    "closed": false,
+    "explored": 18,
+    "depth": 5,
+    "invariant": "INV2",
+    "detail": "registration committed between the fresh read and the deletes",
+    "actions": [
+      "reg_skip_name_lock",
+      "reg_read_no_seal",
+      "scan_begin",
+      "scan_fresh_read",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=ready lock=free scan=idle fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=read lock=free scan=idle fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=read lock=exclusive scan=locked fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=read lock=exclusive scan=read fresh=empty seal=none intent=False phase=False records=True tag=-",
+      "reg=committed lock=exclusive scan=read fresh=empty seal=none intent=True phase=False records=True tag=window",
+      "reg=committed lock=exclusive scan=read fresh=empty seal=none intent=True phase=False records=True tag=window"
+    ]
+  },
+  {
+    "variant": "B-null",
+    "seed": "crashed_after_phase",
+    "closed": false,
+    "explored": 11,
+    "depth": 4,
+    "invariant": "INV3",
+    "detail": "intents-ended marker beside a live intent",
+    "actions": [
+      "reg_begin",
+      "reg_skip_name_lock",
+      "reg_read_no_seal",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=inflight lock=free scan=crashed fresh=- seal=none intent=False phase=True records=True tag=-",
+      "reg=ready lock=free scan=crashed fresh=- seal=none intent=False phase=True records=True tag=-",
+      "reg=read lock=free scan=crashed fresh=- seal=none intent=False phase=True records=True tag=-",
+      "reg=committed lock=free scan=crashed fresh=- seal=none intent=True phase=True records=True tag=before",
+      "reg=committed lock=free scan=crashed fresh=- seal=none intent=True phase=True records=True tag=before"
+    ]
+  },
+  {
+    "variant": "B-null",
+    "seed": "waiter_at_scan",
+    "closed": false,
+    "explored": 8,
+    "depth": 7,
+    "invariant": "INV3",
+    "detail": "intents-ended marker beside a live intent",
+    "actions": [
+      "scan_fresh_read",
+      "scan_phase(intents-ended)",
+      "scan_delete_records",
+      "scan_unlock",
+      "reg_wake_name_shared",
+      "reg_read_no_seal",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=waiting lock=exclusive scan=read fresh=empty seal=none intent=False phase=False records=True tag=-",
+      "reg=waiting lock=exclusive scan=phased fresh=empty seal=none intent=False phase=True records=True tag=-",
+      "reg=waiting lock=exclusive scan=deleted fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=waiting lock=free scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=holds lock=shared scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=read lock=shared scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=committed lock=free scan=done fresh=empty seal=none intent=True phase=True records=False tag=after_delete",
+      "reg=committed lock=free scan=done fresh=empty seal=none intent=True phase=True records=False tag=after_delete"
+    ]
+  },
+  {
+    "variant": "B-skip",
+    "seed": "plain",
+    "closed": false,
+    "explored": 33,
+    "depth": 9,
+    "invariant": "INV3",
+    "detail": "intents-ended marker beside a live intent",
+    "actions": [
+      "reg_begin",
+      "scan_begin",
+      "scan_fresh_read",
+      "scan_phase(intents-ended)",
+      "scan_delete_records",
+      "scan_unlock",
+      "reg_take_name_shared",
+      "reg_read_no_seal",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=inflight lock=free scan=idle fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=inflight lock=exclusive scan=locked fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=inflight lock=exclusive scan=read fresh=empty seal=none intent=False phase=False records=True tag=-",
+      "reg=inflight lock=exclusive scan=phased fresh=empty seal=none intent=False phase=True records=True tag=-",
+      "reg=inflight lock=exclusive scan=deleted fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=inflight lock=free scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=holds lock=shared scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=read lock=shared scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=committed lock=free scan=done fresh=empty seal=none intent=True phase=True records=False tag=after_delete",
+      "reg=committed lock=free scan=done fresh=empty seal=none intent=True phase=True records=False tag=after_delete"
+    ]
+  },
+  {
+    "variant": "B-skip",
+    "seed": "inflight",
+    "closed": false,
+    "explored": 33,
+    "depth": 8,
+    "invariant": "INV3",
+    "detail": "intents-ended marker beside a live intent",
+    "actions": [
+      "scan_begin",
+      "scan_fresh_read",
+      "scan_phase(intents-ended)",
+      "scan_delete_records",
+      "scan_unlock",
+      "reg_take_name_shared",
+      "reg_read_no_seal",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=inflight lock=exclusive scan=locked fresh=- seal=none intent=False phase=False records=True tag=-",
+      "reg=inflight lock=exclusive scan=read fresh=empty seal=none intent=False phase=False records=True tag=-",
+      "reg=inflight lock=exclusive scan=phased fresh=empty seal=none intent=False phase=True records=True tag=-",
+      "reg=inflight lock=exclusive scan=deleted fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=inflight lock=free scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=holds lock=shared scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=read lock=shared scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=committed lock=free scan=done fresh=empty seal=none intent=True phase=True records=False tag=after_delete",
+      "reg=committed lock=free scan=done fresh=empty seal=none intent=True phase=True records=False tag=after_delete"
+    ]
+  },
+  {
+    "variant": "B-skip",
+    "seed": "crashed_after_phase",
+    "closed": false,
+    "explored": 17,
+    "depth": 4,
+    "invariant": "INV3",
+    "detail": "intents-ended marker beside a live intent",
+    "actions": [
+      "reg_begin",
+      "reg_take_name_shared",
+      "reg_read_no_seal",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=inflight lock=free scan=crashed fresh=- seal=none intent=False phase=True records=True tag=-",
+      "reg=holds lock=shared scan=crashed fresh=- seal=none intent=False phase=True records=True tag=-",
+      "reg=read lock=shared scan=crashed fresh=- seal=none intent=False phase=True records=True tag=-",
+      "reg=committed lock=free scan=crashed fresh=- seal=none intent=True phase=True records=True tag=before",
+      "reg=committed lock=free scan=crashed fresh=- seal=none intent=True phase=True records=True tag=before"
+    ]
+  },
+  {
+    "variant": "B-skip",
+    "seed": "waiter_at_scan",
+    "closed": false,
+    "explored": 8,
+    "depth": 7,
+    "invariant": "INV3",
+    "detail": "intents-ended marker beside a live intent",
+    "actions": [
+      "scan_fresh_read",
+      "scan_phase(intents-ended)",
+      "scan_delete_records",
+      "scan_unlock",
+      "reg_wake_name_shared",
+      "reg_read_no_seal",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=waiting lock=exclusive scan=read fresh=empty seal=none intent=False phase=False records=True tag=-",
+      "reg=waiting lock=exclusive scan=phased fresh=empty seal=none intent=False phase=True records=True tag=-",
+      "reg=waiting lock=exclusive scan=deleted fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=waiting lock=free scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=holds lock=shared scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=read lock=shared scan=done fresh=empty seal=none intent=False phase=True records=False tag=-",
+      "reg=committed lock=free scan=done fresh=empty seal=none intent=True phase=True records=False tag=after_delete",
+      "reg=committed lock=free scan=done fresh=empty seal=none intent=True phase=True records=False tag=after_delete"
+    ]
+  }
+]

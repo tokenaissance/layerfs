@@ -1,0 +1,83 @@
+D          plain                              CLOSED  (states=166, depth=16)
+D          pre_shared                         CLOSED  (states=166, depth=19)
+D          intent_live                        CLOSED  (states=195, depth=20)
+D          deleted                            CLOSED  (states=45, depth=8)
+D          crashed_phase                      CLOSED  (states=122, depth=14)
+D          crashed_deleted                    CLOSED  (states=34, depth=7)
+D          unreadable                         CLOSED  (states=23, depth=6)
+D          unreadable_locked                  CLOSED  (states=17, depth=6)
+D          place_less                         CLOSED  (states=166, depth=16)
+D          mismatch                           CLOSED  (states=139, depth=14)
+D          worker_deleted_home_present        CLOSED  (states=83, depth=13)
+D          home_deleted_worker_present        CLOSED  (states=101, depth=13)
+D          worker_deleted_home_present_orphan CLOSED  (states=23, depth=6)
+D-skip     plain                              OPEN    INV-DEL: the record delete ran under a live intent
+    scan_begin -> scan_record_check(both present) -> scan_fresh_read -> scan_phase(intents-ended) -> scan_crash -> reg_take_name_shared -> reg_reread_in_lock(present) -> reg_insert_commit -> scan_recover_trust_phase -> scan_delete_worker -> <violation>
+D-skip     pre_shared                         OPEN    INV-DEL: the record delete ran under a live intent
+    reg_reread_in_lock(present) -> reg_insert_commit -> reg_unmount -> scan_begin -> scan_record_check(both present) -> scan_fresh_read -> scan_phase(intents-ended) -> scan_crash -> reg_take_name_shared -> reg_reread_in_lock(present) -> reg_insert_commit -> scan_recover_trust_phase -> scan_delete_worker -> <violation>
+D-skip     intent_live                        OPEN    INV-DEL: the record delete ran under a live intent
+    reg_take_name_shared -> reg_reread_in_lock(present) -> reg_insert_commit -> reg_unmount -> scan_begin -> scan_record_check(both present) -> scan_fresh_read -> scan_phase(intents-ended) -> scan_crash -> reg_take_name_shared -> reg_reread_in_lock(present) -> reg_insert_commit -> scan_recover_trust_phase -> scan_delete_worker -> <violation>
+D-skip     deleted                            CLOSED  (states=45, depth=8)
+D-skip     crashed_phase                      OPEN    INV-DEL: the record delete ran under a live intent
+    reg_take_name_shared -> reg_reread_in_lock(present) -> reg_insert_commit -> scan_recover_trust_phase -> scan_delete_worker -> <violation>
+D-skip     crashed_deleted                    CLOSED  (states=34, depth=7)
+D-skip     unreadable                         CLOSED  (states=23, depth=6)
+D-skip     unreadable_locked                  CLOSED  (states=17, depth=6)
+D-skip     place_less                         OPEN    INV-DEL: the record delete ran under a live intent
+    scan_begin -> scan_record_check(both present) -> scan_fresh_read -> scan_phase(intents-ended) -> scan_crash -> reg_take_name_shared -> reg_reread_in_lock(present) -> reg_insert_commit -> scan_recover_trust_phase -> scan_delete_worker -> <violation>
+D-skip     mismatch                           CLOSED  (states=139, depth=14)
+D-skip     worker_deleted_home_present        CLOSED  (states=135, depth=13)
+D-skip     home_deleted_worker_present        OPEN    INV-DEL: the record delete ran under a live intent
+    reg_take_name_shared -> reg_reread_in_lock(present) -> reg_insert_commit -> scan_recover_trust_phase -> scan_delete_worker -> <violation>
+D-skip     worker_deleted_home_present_orphan CLOSED  (states=23, depth=6)
+D-noread   plain                              OPEN    INV-STALE: the insert committed on a side whose record was gone
+    scan_begin -> scan_record_check(both present) -> scan_fresh_read -> scan_phase(intents-ended) -> scan_delete_worker -> scan_crash -> reg_take_name_shared -> reg_prebuilt_place -> reg_insert_commit -> <violation>
+D-noread   pre_shared                         OPEN    INV-STALE: the insert committed on a side whose record was gone
+    reg_prebuilt_place -> reg_insert_commit -> reg_unmount -> scan_begin -> scan_record_check(both present) -> scan_fresh_read -> scan_phase(intents-ended) -> scan_delete_worker -> scan_crash -> reg_take_name_shared -> reg_prebuilt_place -> reg_insert_commit -> <violation>
+D-noread   intent_live                        OPEN    INV-STALE: the insert committed on a side whose record was gone
+    reg_take_name_shared -> reg_prebuilt_place -> reg_insert_commit -> reg_unmount -> scan_begin -> scan_record_check(both present) -> scan_fresh_read -> scan_phase(intents-ended) -> scan_delete_worker -> scan_crash -> reg_take_name_shared -> reg_prebuilt_place -> reg_insert_commit -> <violation>
+D-noread   deleted                            OPEN    INV-STALE: the insert committed on a side whose record was gone
+    reg_take_name_shared -> reg_prebuilt_place -> reg_insert_commit -> <violation>
+D-noread   crashed_phase                      OPEN    INV-STALE: the insert committed on a side whose record was gone
+    scan_recover_begin -> reread -> scan_record_check(both present) -> scan_fresh_read -> scan_phase(intents-ended) -> scan_delete_worker -> scan_crash -> reg_take_name_shared -> reg_prebuilt_place -> reg_insert_commit -> <violation>
+D-noread   crashed_deleted                    OPEN    INV-STALE: the insert committed on a side whose record was gone
+    reg_take_name_shared -> reg_prebuilt_place -> reg_insert_commit -> <violation>
+D-noread   unreadable                         CLOSED  (states=25, depth=7)
+D-noread   unreadable_locked                  CLOSED  (states=17, depth=6)
+D-noread   place_less                         OPEN    INV-STALE: the insert committed on a side whose record was gone
+    scan_begin -> scan_record_check(both present) -> scan_fresh_read -> scan_phase(intents-ended) -> scan_delete_worker -> scan_crash -> reg_take_name_shared -> reg_prebuilt_place -> reg_insert_commit -> <violation>
+D-noread   mismatch                           OPEN    INV-STALE: the insert committed on a side whose record was gone
+    scan_begin -> scan_record_check(both present) -> scan_fresh_read -> scan_phase(intents-ended) -> scan_delete_worker -> scan_crash -> reg_take_name_shared -> reg_prebuilt_place -> reg_insert_commit -> <violation>
+D-noread   worker_deleted_home_present        OPEN    INV-STALE: the insert committed on a side whose record was gone
+    reg_take_name_shared -> reg_prebuilt_place -> reg_insert_commit -> <violation>
+D-noread   home_deleted_worker_present        OPEN    INV-STALE: the insert committed on a side whose record was gone
+    scan_recover_begin -> reread -> scan_record_check(worker present, home absent, marker) -> resume -> scan_fresh_read -> scan_phase(intents-ended) -> scan_delete_worker -> scan_unlock -> reg_take_name_shared -> reg_prebuilt_place -> reg_insert_commit -> <violation>
+D-noread   worker_deleted_home_present_orphan OPEN    INV-STALE: the insert committed on a side whose record was gone
+    reg_take_name_shared -> reg_prebuilt_place -> reg_insert_commit -> <violation>
+D-sqlite   plain                              CLOSED  (states=166, depth=16)
+D-sqlite   pre_shared                         CLOSED  (states=166, depth=19)
+D-sqlite   intent_live                        CLOSED  (states=195, depth=20)
+D-sqlite   deleted                            CLOSED  (states=45, depth=8)
+D-sqlite   crashed_phase                      CLOSED  (states=122, depth=14)
+D-sqlite   crashed_deleted                    CLOSED  (states=34, depth=7)
+D-sqlite   unreadable                         CLOSED  (states=23, depth=6)
+D-sqlite   unreadable_locked                  CLOSED  (states=17, depth=6)
+D-sqlite   place_less                         CLOSED  (states=166, depth=16)
+D-sqlite   mismatch                           CLOSED  (states=139, depth=14)
+D-sqlite   worker_deleted_home_present        CLOSED  (states=83, depth=13)
+D-sqlite   home_deleted_worker_present        CLOSED  (states=101, depth=13)
+D-sqlite   worker_deleted_home_present_orphan CLOSED  (states=23, depth=6)
+D-name     plain                              CLOSED  (states=166, depth=16)
+D-name     pre_shared                         CLOSED  (states=166, depth=19)
+D-name     intent_live                        CLOSED  (states=195, depth=20)
+D-name     deleted                            CLOSED  (states=45, depth=8)
+D-name     crashed_phase                      CLOSED  (states=122, depth=14)
+D-name     crashed_deleted                    CLOSED  (states=34, depth=7)
+D-name     unreadable                         CLOSED  (states=23, depth=6)
+D-name     unreadable_locked                  CLOSED  (states=17, depth=6)
+D-name     place_less                         CLOSED  (states=166, depth=16)
+D-name     mismatch                           CLOSED  (states=139, depth=14)
+D-name     worker_deleted_home_present        CLOSED  (states=83, depth=13)
+D-name     home_deleted_worker_present        CLOSED  (states=101, depth=13)
+D-name     worker_deleted_home_present_orphan OPEN    INV-ORPHAN: the delete ran with one record present and no same-generation marker
+    scan_begin -> scan_delete_by_name(home) -> delete -> <violation>

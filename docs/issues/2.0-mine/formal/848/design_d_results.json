@@ -1,0 +1,865 @@
+[
+  {
+    "variant": "D",
+    "seed": "plain",
+    "closed": true,
+    "explored": 166,
+    "depth": 16
+  },
+  {
+    "variant": "D",
+    "seed": "pre_shared",
+    "closed": true,
+    "explored": 166,
+    "depth": 19
+  },
+  {
+    "variant": "D",
+    "seed": "intent_live",
+    "closed": true,
+    "explored": 195,
+    "depth": 20
+  },
+  {
+    "variant": "D",
+    "seed": "deleted",
+    "closed": true,
+    "explored": 45,
+    "depth": 8
+  },
+  {
+    "variant": "D",
+    "seed": "crashed_phase",
+    "closed": true,
+    "explored": 122,
+    "depth": 14
+  },
+  {
+    "variant": "D",
+    "seed": "crashed_deleted",
+    "closed": true,
+    "explored": 34,
+    "depth": 7
+  },
+  {
+    "variant": "D",
+    "seed": "unreadable",
+    "closed": true,
+    "explored": 23,
+    "depth": 6
+  },
+  {
+    "variant": "D",
+    "seed": "unreadable_locked",
+    "closed": true,
+    "explored": 17,
+    "depth": 6
+  },
+  {
+    "variant": "D",
+    "seed": "place_less",
+    "closed": true,
+    "explored": 166,
+    "depth": 16
+  },
+  {
+    "variant": "D",
+    "seed": "mismatch",
+    "closed": true,
+    "explored": 139,
+    "depth": 14
+  },
+  {
+    "variant": "D",
+    "seed": "worker_deleted_home_present",
+    "closed": true,
+    "explored": 83,
+    "depth": 13
+  },
+  {
+    "variant": "D",
+    "seed": "home_deleted_worker_present",
+    "closed": true,
+    "explored": 101,
+    "depth": 13
+  },
+  {
+    "variant": "D",
+    "seed": "worker_deleted_home_present_orphan",
+    "closed": true,
+    "explored": 23,
+    "depth": 6
+  },
+  {
+    "variant": "D-skip",
+    "seed": "plain",
+    "closed": false,
+    "explored": 98,
+    "depth": 10,
+    "invariant": "INV-DEL",
+    "detail": "the record delete ran under a live intent",
+    "actions": [
+      "scan_begin",
+      "scan_record_check(both present)",
+      "scan_fresh_read",
+      "scan_phase(intents-ended)",
+      "scan_crash",
+      "reg_take_name_shared",
+      "reg_reread_in_lock(present)",
+      "reg_insert_commit",
+      "scan_recover_trust_phase",
+      "scan_delete_worker",
+      "<violation>"
+    ],
+    "states": [
+      "reg=idle lock=exclusive scan=locked home=G worker=G req=G reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=checked home=G worker=G req=G reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=fresh home=G worker=G req=G reread=- fresh=empty phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=phased home=G worker=G req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=idle lock=free scan=crashed home=G worker=G req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=G worker=G req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=G worker=G req=G reread=present fresh=empty phase=True marker=True intent=False",
+      "reg=committed lock=free scan=crashed home=G worker=G req=G reread=present fresh=empty phase=True marker=True intent=True",
+      "reg=committed lock=exclusive scan=phased home=G worker=G req=G reread=present fresh=empty phase=True marker=True intent=True",
+      "reg=committed lock=exclusive scan=phased home=G worker=absent req=G reread=present fresh=empty phase=True marker=True intent=True"
+    ]
+  },
+  {
+    "variant": "D-skip",
+    "seed": "pre_shared",
+    "closed": false,
+    "explored": 103,
+    "depth": 13,
+    "invariant": "INV-DEL",
+    "detail": "the record delete ran under a live intent",
+    "actions": [
+      "reg_reread_in_lock(present)",
+      "reg_insert_commit",
+      "reg_unmount",
+      "scan_begin",
+      "scan_record_check(both present)",
+      "scan_fresh_read",
+      "scan_phase(intents-ended)",
+      "scan_crash",
+      "reg_take_name_shared",
+      "reg_reread_in_lock(present)",
+      "reg_insert_commit",
+      "scan_recover_trust_phase",
+      "scan_delete_worker",
+      "<violation>"
+    ],
+    "states": [
+      "reg=shared lock=shared scan=idle home=G worker=G req=G reread=present fresh=- phase=False marker=False intent=False",
+      "reg=committed lock=free scan=idle home=G worker=G req=G reread=present fresh=- phase=False marker=False intent=True",
+      "reg=idle lock=free scan=idle home=G worker=G req=G reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=locked home=G worker=G req=G reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=checked home=G worker=G req=G reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=fresh home=G worker=G req=G reread=- fresh=empty phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=phased home=G worker=G req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=idle lock=free scan=crashed home=G worker=G req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=G worker=G req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=G worker=G req=G reread=present fresh=empty phase=True marker=True intent=False",
+      "reg=committed lock=free scan=crashed home=G worker=G req=G reread=present fresh=empty phase=True marker=True intent=True",
+      "reg=committed lock=exclusive scan=phased home=G worker=G req=G reread=present fresh=empty phase=True marker=True intent=True",
+      "reg=committed lock=exclusive scan=phased home=G worker=absent req=G reread=present fresh=empty phase=True marker=True intent=True"
+    ]
+  },
+  {
+    "variant": "D-skip",
+    "seed": "intent_live",
+    "closed": false,
+    "explored": 132,
+    "depth": 14,
+    "invariant": "INV-DEL",
+    "detail": "the record delete ran under a live intent",
+    "actions": [
+      "reg_take_name_shared",
+      "reg_reread_in_lock(present)",
+      "reg_insert_commit",
+      "reg_unmount",
+      "scan_begin",
+      "scan_record_check(both present)",
+      "scan_fresh_read",
+      "scan_phase(intents-ended)",
+      "scan_crash",
+      "reg_take_name_shared",
+      "reg_reread_in_lock(present)",
+      "reg_insert_commit",
+      "scan_recover_trust_phase",
+      "scan_delete_worker",
+      "<violation>"
+    ],
+    "states": [
+      "reg=shared lock=shared scan=idle home=G worker=G req=G reread=- fresh=- phase=False marker=False intent=True",
+      "reg=shared lock=shared scan=idle home=G worker=G req=G reread=present fresh=- phase=False marker=False intent=True",
+      "reg=committed lock=free scan=idle home=G worker=G req=G reread=present fresh=- phase=False marker=False intent=True",
+      "reg=idle lock=free scan=idle home=G worker=G req=G reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=locked home=G worker=G req=G reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=checked home=G worker=G req=G reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=fresh home=G worker=G req=G reread=- fresh=empty phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=phased home=G worker=G req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=idle lock=free scan=crashed home=G worker=G req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=G worker=G req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=G worker=G req=G reread=present fresh=empty phase=True marker=True intent=False",
+      "reg=committed lock=free scan=crashed home=G worker=G req=G reread=present fresh=empty phase=True marker=True intent=True",
+      "reg=committed lock=exclusive scan=phased home=G worker=G req=G reread=present fresh=empty phase=True marker=True intent=True",
+      "reg=committed lock=exclusive scan=phased home=G worker=absent req=G reread=present fresh=empty phase=True marker=True intent=True"
+    ]
+  },
+  {
+    "variant": "D-skip",
+    "seed": "deleted",
+    "closed": true,
+    "explored": 45,
+    "depth": 8
+  },
+  {
+    "variant": "D-skip",
+    "seed": "crashed_phase",
+    "closed": false,
+    "explored": 19,
+    "depth": 5,
+    "invariant": "INV-DEL",
+    "detail": "the record delete ran under a live intent",
+    "actions": [
+      "reg_take_name_shared",
+      "reg_reread_in_lock(present)",
+      "reg_insert_commit",
+      "scan_recover_trust_phase",
+      "scan_delete_worker",
+      "<violation>"
+    ],
+    "states": [
+      "reg=shared lock=shared scan=crashed home=G worker=G req=G reread=- fresh=- phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=G worker=G req=G reread=present fresh=- phase=True marker=True intent=False",
+      "reg=committed lock=free scan=crashed home=G worker=G req=G reread=present fresh=- phase=True marker=True intent=True",
+      "reg=committed lock=exclusive scan=phased home=G worker=G req=G reread=present fresh=- phase=True marker=True intent=True",
+      "reg=committed lock=exclusive scan=phased home=G worker=absent req=G reread=present fresh=- phase=True marker=True intent=True"
+    ]
+  },
+  {
+    "variant": "D-skip",
+    "seed": "crashed_deleted",
+    "closed": true,
+    "explored": 34,
+    "depth": 7
+  },
+  {
+    "variant": "D-skip",
+    "seed": "unreadable",
+    "closed": true,
+    "explored": 23,
+    "depth": 6
+  },
+  {
+    "variant": "D-skip",
+    "seed": "unreadable_locked",
+    "closed": true,
+    "explored": 17,
+    "depth": 6
+  },
+  {
+    "variant": "D-skip",
+    "seed": "place_less",
+    "closed": false,
+    "explored": 98,
+    "depth": 10,
+    "invariant": "INV-DEL",
+    "detail": "the record delete ran under a live intent",
+    "actions": [
+      "scan_begin",
+      "scan_record_check(both present)",
+      "scan_fresh_read",
+      "scan_phase(intents-ended)",
+      "scan_crash",
+      "reg_take_name_shared",
+      "reg_reread_in_lock(present)",
+      "reg_insert_commit",
+      "scan_recover_trust_phase",
+      "scan_delete_worker",
+      "<violation>"
+    ],
+    "states": [
+      "reg=idle lock=exclusive scan=locked home=G worker=G req=place-less reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=checked home=G worker=G req=place-less reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=fresh home=G worker=G req=place-less reread=- fresh=empty phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=phased home=G worker=G req=place-less reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=idle lock=free scan=crashed home=G worker=G req=place-less reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=G worker=G req=place-less reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=G worker=G req=place-less reread=present fresh=empty phase=True marker=True intent=False",
+      "reg=committed lock=free scan=crashed home=G worker=G req=place-less reread=present fresh=empty phase=True marker=True intent=True",
+      "reg=committed lock=exclusive scan=phased home=G worker=G req=place-less reread=present fresh=empty phase=True marker=True intent=True",
+      "reg=committed lock=exclusive scan=phased home=G worker=absent req=place-less reread=present fresh=empty phase=True marker=True intent=True"
+    ]
+  },
+  {
+    "variant": "D-skip",
+    "seed": "mismatch",
+    "closed": true,
+    "explored": 139,
+    "depth": 14
+  },
+  {
+    "variant": "D-skip",
+    "seed": "worker_deleted_home_present",
+    "closed": true,
+    "explored": 135,
+    "depth": 13
+  },
+  {
+    "variant": "D-skip",
+    "seed": "home_deleted_worker_present",
+    "closed": false,
+    "explored": 19,
+    "depth": 5,
+    "invariant": "INV-DEL",
+    "detail": "the record delete ran under a live intent",
+    "actions": [
+      "reg_take_name_shared",
+      "reg_reread_in_lock(present)",
+      "reg_insert_commit",
+      "scan_recover_trust_phase",
+      "scan_delete_worker",
+      "<violation>"
+    ],
+    "states": [
+      "reg=shared lock=shared scan=crashed home=absent worker=G req=G reread=- fresh=- phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=absent worker=G req=G reread=present fresh=- phase=True marker=True intent=False",
+      "reg=committed lock=free scan=crashed home=absent worker=G req=G reread=present fresh=- phase=True marker=True intent=True",
+      "reg=committed lock=exclusive scan=phased home=absent worker=G req=G reread=present fresh=- phase=True marker=True intent=True",
+      "reg=committed lock=exclusive scan=done home=absent worker=absent req=G reread=present fresh=- phase=True marker=True intent=True"
+    ]
+  },
+  {
+    "variant": "D-skip",
+    "seed": "worker_deleted_home_present_orphan",
+    "closed": true,
+    "explored": 23,
+    "depth": 6
+  },
+  {
+    "variant": "D-noread",
+    "seed": "plain",
+    "closed": false,
+    "explored": 72,
+    "depth": 9,
+    "invariant": "INV-STALE",
+    "detail": "the insert committed on a side whose record was gone",
+    "actions": [
+      "scan_begin",
+      "scan_record_check(both present)",
+      "scan_fresh_read",
+      "scan_phase(intents-ended)",
+      "scan_delete_worker",
+      "scan_crash",
+      "reg_take_name_shared",
+      "reg_prebuilt_place",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=idle lock=exclusive scan=locked home=G worker=G req=G reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=checked home=G worker=G req=G reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=fresh home=G worker=G req=G reread=- fresh=empty phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=phased home=G worker=G req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=idle lock=exclusive scan=phased home=G worker=absent req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=idle lock=free scan=crashed home=G worker=absent req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=G worker=absent req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=G worker=absent req=G reread=present fresh=empty phase=True marker=True intent=False",
+      "reg=committed lock=free scan=crashed home=G worker=absent req=G reread=present fresh=empty phase=True marker=True intent=True"
+    ]
+  },
+  {
+    "variant": "D-noread",
+    "seed": "pre_shared",
+    "closed": false,
+    "explored": 83,
+    "depth": 12,
+    "invariant": "INV-STALE",
+    "detail": "the insert committed on a side whose record was gone",
+    "actions": [
+      "reg_prebuilt_place",
+      "reg_insert_commit",
+      "reg_unmount",
+      "scan_begin",
+      "scan_record_check(both present)",
+      "scan_fresh_read",
+      "scan_phase(intents-ended)",
+      "scan_delete_worker",
+      "scan_crash",
+      "reg_take_name_shared",
+      "reg_prebuilt_place",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=shared lock=shared scan=idle home=G worker=G req=G reread=present fresh=- phase=False marker=False intent=False",
+      "reg=committed lock=free scan=idle home=G worker=G req=G reread=present fresh=- phase=False marker=False intent=True",
+      "reg=idle lock=free scan=idle home=G worker=G req=G reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=locked home=G worker=G req=G reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=checked home=G worker=G req=G reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=fresh home=G worker=G req=G reread=- fresh=empty phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=phased home=G worker=G req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=idle lock=exclusive scan=phased home=G worker=absent req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=idle lock=free scan=crashed home=G worker=absent req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=G worker=absent req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=G worker=absent req=G reread=present fresh=empty phase=True marker=True intent=False",
+      "reg=committed lock=free scan=crashed home=G worker=absent req=G reread=present fresh=empty phase=True marker=True intent=True"
+    ]
+  },
+  {
+    "variant": "D-noread",
+    "seed": "intent_live",
+    "closed": false,
+    "explored": 112,
+    "depth": 13,
+    "invariant": "INV-STALE",
+    "detail": "the insert committed on a side whose record was gone",
+    "actions": [
+      "reg_take_name_shared",
+      "reg_prebuilt_place",
+      "reg_insert_commit",
+      "reg_unmount",
+      "scan_begin",
+      "scan_record_check(both present)",
+      "scan_fresh_read",
+      "scan_phase(intents-ended)",
+      "scan_delete_worker",
+      "scan_crash",
+      "reg_take_name_shared",
+      "reg_prebuilt_place",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=shared lock=shared scan=idle home=G worker=G req=G reread=- fresh=- phase=False marker=False intent=True",
+      "reg=shared lock=shared scan=idle home=G worker=G req=G reread=present fresh=- phase=False marker=False intent=True",
+      "reg=committed lock=free scan=idle home=G worker=G req=G reread=present fresh=- phase=False marker=False intent=True",
+      "reg=idle lock=free scan=idle home=G worker=G req=G reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=locked home=G worker=G req=G reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=checked home=G worker=G req=G reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=fresh home=G worker=G req=G reread=- fresh=empty phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=phased home=G worker=G req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=idle lock=exclusive scan=phased home=G worker=absent req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=idle lock=free scan=crashed home=G worker=absent req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=G worker=absent req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=G worker=absent req=G reread=present fresh=empty phase=True marker=True intent=False",
+      "reg=committed lock=free scan=crashed home=G worker=absent req=G reread=present fresh=empty phase=True marker=True intent=True"
+    ]
+  },
+  {
+    "variant": "D-noread",
+    "seed": "deleted",
+    "closed": false,
+    "explored": 4,
+    "depth": 3,
+    "invariant": "INV-STALE",
+    "detail": "the insert committed on a side whose record was gone",
+    "actions": [
+      "reg_take_name_shared",
+      "reg_prebuilt_place",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=shared lock=shared scan=done home=absent worker=absent req=G reread=- fresh=- phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=done home=absent worker=absent req=G reread=present fresh=- phase=True marker=True intent=False",
+      "reg=committed lock=free scan=done home=absent worker=absent req=G reread=present fresh=- phase=True marker=True intent=True"
+    ]
+  },
+  {
+    "variant": "D-noread",
+    "seed": "crashed_phase",
+    "closed": false,
+    "explored": 55,
+    "depth": 9,
+    "invariant": "INV-STALE",
+    "detail": "the insert committed on a side whose record was gone",
+    "actions": [
+      "scan_recover_begin -> reread",
+      "scan_record_check(both present)",
+      "scan_fresh_read",
+      "scan_phase(intents-ended)",
+      "scan_delete_worker",
+      "scan_crash",
+      "reg_take_name_shared",
+      "reg_prebuilt_place",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=idle lock=exclusive scan=locked home=G worker=G req=G reread=- fresh=- phase=True marker=True intent=False",
+      "reg=idle lock=exclusive scan=checked home=G worker=G req=G reread=- fresh=- phase=True marker=True intent=False",
+      "reg=idle lock=exclusive scan=fresh home=G worker=G req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=idle lock=exclusive scan=phased home=G worker=G req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=idle lock=exclusive scan=phased home=G worker=absent req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=idle lock=free scan=crashed home=G worker=absent req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=G worker=absent req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=G worker=absent req=G reread=present fresh=empty phase=True marker=True intent=False",
+      "reg=committed lock=free scan=crashed home=G worker=absent req=G reread=present fresh=empty phase=True marker=True intent=True"
+    ]
+  },
+  {
+    "variant": "D-noread",
+    "seed": "crashed_deleted",
+    "closed": false,
+    "explored": 4,
+    "depth": 3,
+    "invariant": "INV-STALE",
+    "detail": "the insert committed on a side whose record was gone",
+    "actions": [
+      "reg_take_name_shared",
+      "reg_prebuilt_place",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=shared lock=shared scan=crashed home=absent worker=absent req=G reread=- fresh=- phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=absent worker=absent req=G reread=present fresh=- phase=True marker=True intent=False",
+      "reg=committed lock=free scan=crashed home=absent worker=absent req=G reread=present fresh=- phase=True marker=True intent=True"
+    ]
+  },
+  {
+    "variant": "D-noread",
+    "seed": "unreadable",
+    "closed": true,
+    "explored": 25,
+    "depth": 7
+  },
+  {
+    "variant": "D-noread",
+    "seed": "unreadable_locked",
+    "closed": true,
+    "explored": 17,
+    "depth": 6
+  },
+  {
+    "variant": "D-noread",
+    "seed": "place_less",
+    "closed": false,
+    "explored": 72,
+    "depth": 9,
+    "invariant": "INV-STALE",
+    "detail": "the insert committed on a side whose record was gone",
+    "actions": [
+      "scan_begin",
+      "scan_record_check(both present)",
+      "scan_fresh_read",
+      "scan_phase(intents-ended)",
+      "scan_delete_worker",
+      "scan_crash",
+      "reg_take_name_shared",
+      "reg_prebuilt_place",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=idle lock=exclusive scan=locked home=G worker=G req=place-less reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=checked home=G worker=G req=place-less reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=fresh home=G worker=G req=place-less reread=- fresh=empty phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=phased home=G worker=G req=place-less reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=idle lock=exclusive scan=phased home=G worker=absent req=place-less reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=idle lock=free scan=crashed home=G worker=absent req=place-less reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=G worker=absent req=place-less reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=G worker=absent req=place-less reread=present fresh=empty phase=True marker=True intent=False",
+      "reg=committed lock=free scan=crashed home=G worker=absent req=place-less reread=present fresh=empty phase=True marker=True intent=True"
+    ]
+  },
+  {
+    "variant": "D-noread",
+    "seed": "mismatch",
+    "closed": false,
+    "explored": 72,
+    "depth": 9,
+    "invariant": "INV-STALE",
+    "detail": "the insert committed on a side whose record was gone",
+    "actions": [
+      "scan_begin",
+      "scan_record_check(both present)",
+      "scan_fresh_read",
+      "scan_phase(intents-ended)",
+      "scan_delete_worker",
+      "scan_crash",
+      "reg_take_name_shared",
+      "reg_prebuilt_place",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=idle lock=exclusive scan=locked home=G worker=G+1 req=G reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=checked home=G worker=G+1 req=G reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=fresh home=G worker=G+1 req=G reread=- fresh=empty phase=False marker=False intent=False",
+      "reg=idle lock=exclusive scan=phased home=G worker=G+1 req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=idle lock=exclusive scan=phased home=G worker=absent req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=idle lock=free scan=crashed home=G worker=absent req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=G worker=absent req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=G worker=absent req=G reread=present fresh=empty phase=True marker=True intent=False",
+      "reg=committed lock=free scan=crashed home=G worker=absent req=G reread=present fresh=empty phase=True marker=True intent=True"
+    ]
+  },
+  {
+    "variant": "D-noread",
+    "seed": "worker_deleted_home_present",
+    "closed": false,
+    "explored": 4,
+    "depth": 3,
+    "invariant": "INV-STALE",
+    "detail": "the insert committed on a side whose record was gone",
+    "actions": [
+      "reg_take_name_shared",
+      "reg_prebuilt_place",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=shared lock=shared scan=crashed home=G worker=absent req=G reread=- fresh=- phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=crashed home=G worker=absent req=G reread=present fresh=- phase=True marker=True intent=False",
+      "reg=committed lock=free scan=crashed home=G worker=absent req=G reread=present fresh=- phase=True marker=True intent=True"
+    ]
+  },
+  {
+    "variant": "D-noread",
+    "seed": "home_deleted_worker_present",
+    "closed": false,
+    "explored": 49,
+    "depth": 9,
+    "invariant": "INV-STALE",
+    "detail": "the insert committed on a side whose record was gone",
+    "actions": [
+      "scan_recover_begin -> reread",
+      "scan_record_check(worker present, home absent, marker) -> resume",
+      "scan_fresh_read",
+      "scan_phase(intents-ended)",
+      "scan_delete_worker",
+      "scan_unlock",
+      "reg_take_name_shared",
+      "reg_prebuilt_place",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=idle lock=exclusive scan=locked home=absent worker=G req=G reread=- fresh=- phase=True marker=True intent=False",
+      "reg=idle lock=exclusive scan=checked home=absent worker=G req=G reread=- fresh=- phase=True marker=True intent=False",
+      "reg=idle lock=exclusive scan=fresh home=absent worker=G req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=idle lock=exclusive scan=phased home=absent worker=G req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=idle lock=exclusive scan=done home=absent worker=absent req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=idle lock=free scan=done home=absent worker=absent req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=done home=absent worker=absent req=G reread=- fresh=empty phase=True marker=True intent=False",
+      "reg=shared lock=shared scan=done home=absent worker=absent req=G reread=present fresh=empty phase=True marker=True intent=False",
+      "reg=committed lock=free scan=done home=absent worker=absent req=G reread=present fresh=empty phase=True marker=True intent=True"
+    ]
+  },
+  {
+    "variant": "D-noread",
+    "seed": "worker_deleted_home_present_orphan",
+    "closed": false,
+    "explored": 4,
+    "depth": 3,
+    "invariant": "INV-STALE",
+    "detail": "the insert committed on a side whose record was gone",
+    "actions": [
+      "reg_take_name_shared",
+      "reg_prebuilt_place",
+      "reg_insert_commit",
+      "<violation>"
+    ],
+    "states": [
+      "reg=shared lock=shared scan=idle home=G worker=absent req=G reread=- fresh=- phase=False marker=False intent=False",
+      "reg=shared lock=shared scan=idle home=G worker=absent req=G reread=present fresh=- phase=False marker=False intent=False",
+      "reg=committed lock=free scan=idle home=G worker=absent req=G reread=present fresh=- phase=False marker=False intent=True"
+    ]
+  },
+  {
+    "variant": "D-sqlite",
+    "seed": "plain",
+    "closed": true,
+    "explored": 166,
+    "depth": 16
+  },
+  {
+    "variant": "D-sqlite",
+    "seed": "pre_shared",
+    "closed": true,
+    "explored": 166,
+    "depth": 19
+  },
+  {
+    "variant": "D-sqlite",
+    "seed": "intent_live",
+    "closed": true,
+    "explored": 195,
+    "depth": 20
+  },
+  {
+    "variant": "D-sqlite",
+    "seed": "deleted",
+    "closed": true,
+    "explored": 45,
+    "depth": 8
+  },
+  {
+    "variant": "D-sqlite",
+    "seed": "crashed_phase",
+    "closed": true,
+    "explored": 122,
+    "depth": 14
+  },
+  {
+    "variant": "D-sqlite",
+    "seed": "crashed_deleted",
+    "closed": true,
+    "explored": 34,
+    "depth": 7
+  },
+  {
+    "variant": "D-sqlite",
+    "seed": "unreadable",
+    "closed": true,
+    "explored": 23,
+    "depth": 6
+  },
+  {
+    "variant": "D-sqlite",
+    "seed": "unreadable_locked",
+    "closed": true,
+    "explored": 17,
+    "depth": 6
+  },
+  {
+    "variant": "D-sqlite",
+    "seed": "place_less",
+    "closed": true,
+    "explored": 166,
+    "depth": 16
+  },
+  {
+    "variant": "D-sqlite",
+    "seed": "mismatch",
+    "closed": true,
+    "explored": 139,
+    "depth": 14
+  },
+  {
+    "variant": "D-sqlite",
+    "seed": "worker_deleted_home_present",
+    "closed": true,
+    "explored": 83,
+    "depth": 13
+  },
+  {
+    "variant": "D-sqlite",
+    "seed": "home_deleted_worker_present",
+    "closed": true,
+    "explored": 101,
+    "depth": 13
+  },
+  {
+    "variant": "D-sqlite",
+    "seed": "worker_deleted_home_present_orphan",
+    "closed": true,
+    "explored": 23,
+    "depth": 6
+  },
+  {
+    "variant": "D-name",
+    "seed": "plain",
+    "closed": true,
+    "explored": 166,
+    "depth": 16
+  },
+  {
+    "variant": "D-name",
+    "seed": "pre_shared",
+    "closed": true,
+    "explored": 166,
+    "depth": 19
+  },
+  {
+    "variant": "D-name",
+    "seed": "intent_live",
+    "closed": true,
+    "explored": 195,
+    "depth": 20
+  },
+  {
+    "variant": "D-name",
+    "seed": "deleted",
+    "closed": true,
+    "explored": 45,
+    "depth": 8
+  },
+  {
+    "variant": "D-name",
+    "seed": "crashed_phase",
+    "closed": true,
+    "explored": 122,
+    "depth": 14
+  },
+  {
+    "variant": "D-name",
+    "seed": "crashed_deleted",
+    "closed": true,
+    "explored": 34,
+    "depth": 7
+  },
+  {
+    "variant": "D-name",
+    "seed": "unreadable",
+    "closed": true,
+    "explored": 23,
+    "depth": 6
+  },
+  {
+    "variant": "D-name",
+    "seed": "unreadable_locked",
+    "closed": true,
+    "explored": 17,
+    "depth": 6
+  },
+  {
+    "variant": "D-name",
+    "seed": "place_less",
+    "closed": true,
+    "explored": 166,
+    "depth": 16
+  },
+  {
+    "variant": "D-name",
+    "seed": "mismatch",
+    "closed": true,
+    "explored": 139,
+    "depth": 14
+  },
+  {
+    "variant": "D-name",
+    "seed": "worker_deleted_home_present",
+    "closed": true,
+    "explored": 83,
+    "depth": 13
+  },
+  {
+    "variant": "D-name",
+    "seed": "home_deleted_worker_present",
+    "closed": true,
+    "explored": 101,
+    "depth": 13
+  },
+  {
+    "variant": "D-name",
+    "seed": "worker_deleted_home_present_orphan",
+    "closed": false,
+    "explored": 3,
+    "depth": 2,
+    "invariant": "INV-ORPHAN",
+    "detail": "the delete ran with one record present and no same-generation marker",
+    "actions": [
+      "scan_begin",
+      "scan_delete_by_name(home) -> delete",
+      "<violation>"
+    ],
+    "states": [
+      "reg=idle lock=exclusive scan=locked home=G worker=absent req=G reread=- fresh=- phase=False marker=False intent=False",
+      "reg=idle lock=free scan=done home=absent worker=absent req=G reread=- fresh=- phase=False marker=False intent=False"
+    ]
+  }
+]
