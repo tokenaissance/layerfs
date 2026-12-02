@@ -10,6 +10,7 @@ mod logs;
 mod progress;
 #[path = "../../../layerfs-api/tests/support/root.rs"]
 mod root;
+mod sandbox_gc;
 mod sandbox_images;
 mod saved_continuation;
 mod text_output;
