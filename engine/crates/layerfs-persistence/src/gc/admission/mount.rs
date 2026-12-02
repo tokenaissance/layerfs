@@ -144,14 +144,14 @@ pub(crate) fn one_message(
 
 /// Whether the statement-by-statement registration's own checks refuse
 /// `intent` before it settles anything: its Branch is missing or retired,
-/// or a live operation conflicts in its scope (`validate_mount`,
+/// or a live operation conflicts in its scope (`validate_scope`,
 /// `conflicts_for`), read in one transaction.
 pub(crate) fn separately_refuses(
     provider: &HistoryProvider,
     intent: &GcIntent,
 ) -> HistoryResult<bool> {
     provider.read(|tx| {
-        if validate_mount(tx, intent).is_err() {
+        if validate_scope(tx, intent).is_err() {
             return Ok(true);
         }
         Ok(!conflicts_for(tx, intent)?.is_empty())

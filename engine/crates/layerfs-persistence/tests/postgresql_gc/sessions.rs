@@ -221,10 +221,14 @@ fn a_mount_register_and_release_are_pinned_on_both_engines() {
     )
     .unwrap();
     let (register, release) = measure(&sqlite.history, &|| sqlite.diagnostics().unwrap(), "sqlite");
-    // SQLite is unchanged: one BEGIN IMMEDIATE write each.
+    // SQLite takes the statement-by-statement path, and #814 added
+    // `validate_scope` to admission: the Branch record and its live
+    // `layer_stack` are two more statements, so a register is 6, not 5.
+    // (The PostgreSQL one-message path reads both inside its existing
+    // statements; its pins below stay 4/2.) One BEGIN IMMEDIATE write each.
     assert_eq!(
         (register.statements, register.transactions, register.commits),
-        (5, 1, 1),
+        (6, 1, 1),
         "{register:?}"
     );
     assert_eq!(
