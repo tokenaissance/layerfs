@@ -25,28 +25,35 @@ use crate::error::ProjectError as Failure;
 use crate::error::{content, malformed, storage};
 use crate::import::observe::InitCounters;
 use crate::scan::Scanned;
-use layerfs_content::filesystem::directory::update::{build_directory, empty_directory};
-use layerfs_content::filesystem::inode::update::build_table;
 use layerfs_content::filesystem::root::{profile_id, FilesystemRoot};
+use layerfs_content::filesystem::tree::directory::update::{build_directory, empty_directory};
+use layerfs_content::filesystem::tree::inode::update::build_table;
 use layerfs_content::filesystem::{FilesystemObjects, InodeScope, PathName};
 use layerfs_content::object::inode_leaf::{InodeKind, InodeMetadata, InodeValue};
 use layerfs_content::{AuthenticatedObjects, FinalizedObject, ObjectId, ObjectRole};
 use layerfs_storage::port::acquisition::WRITE_WINDOW_ROWS;
 use layerfs_storage::{Save, Storage};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
 /// One bounded progress byte on a long host import, separate from result data.
 pub(crate) struct ImportProgress {
     deadline: Instant,
+    stop: Option<Arc<AtomicBool>>,
     pub(crate) work: crate::NamespaceWork,
     /// Live counts a caller may read while Init runs.
     pub(crate) counters: Arc<InitCounters>,
 }
 impl ImportProgress {
-    pub fn observed(deadline: Instant, counters: Arc<InitCounters>) -> Self {
+    pub fn observed_with_stop(
+        deadline: Instant,
+        stop: Option<Arc<AtomicBool>>,
+        counters: Arc<InitCounters>,
+    ) -> Self {
         Self {
             deadline,
+            stop,
             work: crate::NamespaceWork::default(),
             counters,
         }
@@ -54,7 +61,17 @@ impl ImportProgress {
     pub fn deadline(&self) -> Instant {
         self.deadline
     }
+    pub fn stop(&self) -> Option<&Arc<AtomicBool>> {
+        self.stop.as_ref()
+    }
     pub fn tick(&mut self) -> Result<(), Failure> {
+        if self
+            .stop
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Acquire))
+        {
+            return Err(Failure::History(layerfs_history::HistoryError::Stopped));
+        }
         if Instant::now() >= self.deadline {
             return Err(Failure::Deadline);
         }
@@ -78,7 +95,7 @@ pub(crate) fn build_namespace<'a>(
         .filter(|end| *end <= i64::MAX as u64)
         .ok_or(Failure::Capacity)?;
     progress.tick()?;
-    let save = store.begin_save().map_err(storage)?;
+    let save = store.begin_save().map_err(storage)?.publishing_in_flights();
     let built = {
         let mut sink = save.sink();
         let mut objects = FilesystemObjects::new(provider, &mut sink);

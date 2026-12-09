@@ -1,38 +1,113 @@
 import os
+import subprocess
+import tomllib
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import mock
 
-import check_product_boundary
 from check_product_boundary import (
+    AI_AUTHOR,
+    AI_CO_AUTHOR,
+    BARE_SPAWN,
+    FUSER_GIT,
+    RETIRED_NAME,
+    RETIRED_NAMES,
     RETIRED_PACKAGES,
+    ai_attribution_violations,
+    commits_in,
     crate_directories,
     dependency_violations,
+    fault_feature_violations,
+    fuser_source_violations,
+    layer_violations,
     production_files,
+    retired_name_findings,
+    retired_name_violations,
+    source_findings,
     test_path_violations,
     unsafe_violations,
     violations,
+    worker_fault_violations,
 )
 
 
 class ProductBoundaryTests(unittest.TestCase):
+    def test_retired_names_stay_out_except_frozen_history(self):
+        name = "LAYERFS_CONSTRUCTION" + "_WORKERS"
+        source = f"ok\nexport {name}=1\n"
+        for path in ("tools/run.py", "docs/lesson/x.md", "engine/crates/a/tests/b.rs", "AGENTS.md"):
+            self.assertEqual(retired_name_violations(Path(path), source), [(2, RETIRED_NAME)])
+        for path in ("docs/release-notes/0.1.6/README.md", "docs/releases/v0.1.6/CHANGELOG.md", "docs/research/a.md"):
+            self.assertFalse(retired_name_violations(Path(path), source))
+        self.assertFalse(retired_name_violations(Path("tools/run.py"), "LAYERFS_HOME=x\n"))
+
+    def test_retired_name_scan_reads_tracked_files_only(self):
+        name = RETIRED_NAMES[0]
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            git = ["git", "-C", directory, "-c", "user.name=t", "-c", "user.email=t@t"]
+            subprocess.run([*git, "init", "-q"], check=True, timeout=60)
+            (root / "tools").mkdir()
+            (root / "tools/run.sh").write_text(f"export {name}=4\n")
+            (root / "docs/research").mkdir(parents=True)
+            (root / "docs/research/old.md").write_text(f"{name} was set\n")
+            (root / "untracked.sh").write_text(f"export {name}=4\n")
+            subprocess.run([*git, "add", "tools/run.sh", "docs/research/old.md"], check=True, timeout=60)
+            scanned, found = retired_name_findings(root)
+        self.assertEqual(scanned, 2)
+        self.assertEqual(found, [(Path("tools/run.sh"), 1, RETIRED_NAME)])
+
+    def test_commits_credit_no_ai_tool_or_bot(self):
+        refused = [
+            "Claude Opus 5.5 <noreply@anthropic.com>",
+            "Claude Code <noreply@anthropic.com>",
+            "Codex <codex@openai.com>",
+            "Codex <noreply@openai.com>",
+            "Devin <158243242+devin-ai-integration[bot]@users.noreply.github.com>",
+            "Cursor Agent <cursoragent@cursor.com>",
+            "Copilot <175728472+Copilot@users.noreply.github.com>",
+            "gemini-code-assist[bot] <bot@users.noreply.github.com>",
+        ]
+        for value in refused:
+            found = ai_attribution_violations("", f"Fix it\n\nCo-authored-by: {value}\n")
+            self.assertEqual(found, [(3, f"{AI_CO_AUTHOR}: {value}")])
+            self.assertEqual(
+                ai_attribution_violations("", f"x\n\nco-authored-by:{value}"), [(3, f"{AI_CO_AUTHOR}: {value}")]
+            )
+        self.assertEqual(ai_attribution_violations(refused[4], "x"), [(0, f"{AI_AUTHOR}: {refused[4]}")])
+        people = "Fix it\n\nCo-authored-by: Nanami <312767031+nanami-0713@users.noreply.github.com>\n"
+        self.assertFalse(ai_attribution_violations("Claude Dupont <claude@example.org>", people))
+        self.assertFalse(ai_attribution_violations("", "Mention noreply@anthropic.com outside a trailer\n"))
+
+    def test_ai_attribution_scan_reads_the_given_range(self):
+        with TemporaryDirectory() as directory:
+            git = ["git", "-C", directory, "-c", "user.name=t", "-c", "user.email=t@t"]
+            subprocess.run([*git, "init", "-q"], check=True, timeout=60)
+            subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "base"], check=True, timeout=60)
+            message = "work\n\nCo-authored-by: Codex <codex@openai.com>\n"
+            subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", message], check=True, timeout=60)
+            commits = commits_in(Path(directory), "HEAD~1..HEAD")
+        self.assertEqual(len(commits), 1)
+        sha, author, body = commits[0]
+        self.assertEqual((len(sha), author), (40, "t <t@t>"))
+        self.assertEqual(ai_attribution_violations(author, body), [(3, f"{AI_CO_AUTHOR}: Codex <codex@openai.com>")])
+
     def test_native_fuse_owns_requests_without_reverse_daemon_dependency(self):
-        path = Path("engine/crates/layerfs-fuse/src/ports.rs")
+        path = Path("engine/crates/layerfs-vfs/src/ports.rs")
         for source in [
-            "use layerfs_workspace::SourceView;",
+            "use layerfs_vfs::SourceView;",
             "use layerfs_overlay::NativeMount;",
             "use layerfs_content::filesystem::PathName;",
         ]:
             self.assertFalse(violations(path, source))
         for source in [
             "use layerfs_daemon::Pending;",
-            "use layerfs_persistence::Handles;",
+            "use layerfs_persistence::SqliteHandles;",
             "use layerfs_api::WorkspaceApi;",
         ]:
             self.assertTrue(violations(path, source))
         self.assertTrue(unsafe_violations(path, "unsafe fn syscall() {}"))
-        root = Path("engine/crates/layerfs-fuse/src/lib.rs")
+        root = Path("engine/crates/layerfs-vfs/src/lib.rs")
         self.assertFalse(unsafe_violations(root, "#![forbid(unsafe_code)]"))
         self.assertTrue(unsafe_violations(root, "mod mount;"))
         prefix = '[package]\nname="layerfs-fuse"\n[dependencies]\n'
@@ -40,6 +115,160 @@ class ProductBoundaryTests(unittest.TestCase):
         self.assertFalse(
             dependency_violations(
                 '[package]\nname="layerfs-daemon"\n[dependencies]\nlayerfs-fuse={path="../layerfs-fuse"}'
+            )
+        )
+
+    def test_worker_fault_feature_stays_in_the_worker_server_and_off(self):
+        # #828: the guest worker's server is layerfs-api `worker/`, the host
+        # worker's is layerfs-store `admin/host_worker/`.
+        guest = Path("api/crates/layerfs-api/src/worker")
+        host = Path("control/crates/layerfs-store/src/admin/host_worker")
+        switch = '#[cfg(feature = "worker-fault")]\npub mod fault;'
+        for path in (guest / "mod.rs", guest / "connection.rs", guest / "fault.rs", host / "write_queue.rs"):
+            self.assertFalse(violations(path, switch), path)
+            self.assertFalse(violations(path, '#[cfg(not(feature = "worker-fault"))]\nmod plain;'))
+        # no other file of those crates, and no other crate, may name it
+        for path in (
+            Path("api/crates/layerfs-api/src/families/store/mod.rs"),
+            Path("control/crates/layerfs-store/src/admin/with_users.rs"),
+            Path("control/crates/layerfs-inspect/src/doctor/runner.rs"),
+            Path("control/crates/layerfs-sandbox/src/worker/fault.rs"),
+        ):
+            self.assertTrue(violations(path, switch), path)
+        # it excuses no other test-only predicate, feature or attribute
+        server = guest / "serve.rs"
+        for source in (
+            '#[cfg(any(test, feature = "worker-fault"))]\nmod fault;',
+            '#[cfg(feature = "worker-faults")]\nmod fault;',
+            '#[cfg(all(feature = "worker-fault", feature = "mock"))]\nmod fault;',
+            '#[cfg_attr(feature = "worker-fault", test)]\nfn check() {}',
+            "#[cfg(test)]\nmod tests;",
+            "#[test]\nfn check() {}",
+        ):
+            self.assertTrue(violations(server, source), source)
+        self.assertTrue(violations(server, 'fn f() -> bool { cfg!(feature = "worker-fault") }'))
+
+        owner = '[package]\nname="layerfs-store"\n[features]\nworker-fault=[]\n'
+        self.assertFalse(worker_fault_violations(owner))
+        self.assertTrue(worker_fault_violations(owner + 'default=["worker-fault"]\n'))
+        self.assertTrue(worker_fault_violations(owner + 'machine=["worker-fault"]\n'))
+        # layerfs-api's own feature forwards the host worker's, and only that
+        api = '[package]\nname="layerfs-api"\n[features]\n'
+        self.assertFalse(worker_fault_violations(api + 'worker-fault=["layerfs-store/worker-fault"]\n'))
+        self.assertTrue(worker_fault_violations(api + 'worker-fault=["layerfs-sandbox/worker-fault"]\n'))
+        self.assertTrue(worker_fault_violations(api + 'default=["worker-fault"]\n'))
+        self.assertTrue(worker_fault_violations(api + 'fault=["layerfs-store/worker-fault"]\n'))
+        user = '[package]\nname="layerfs-cli"\n'
+        edge = 'layerfs-api={path="../a",features=["worker-fault"]}\n'
+        self.assertFalse(worker_fault_violations(user + '[dependencies]\nlayerfs-api={path="../a"}\n'))
+        for table in ("dependencies", "dev-dependencies", "target.'cfg(unix)'.dependencies"):
+            self.assertTrue(worker_fault_violations(f"{user}[{table}]\n{edge}"), table)
+        self.assertTrue(worker_fault_violations(user + '[features]\nfault=["layerfs-api/worker-fault"]\n'))
+        self.assertTrue(worker_fault_violations(user + "[features]\nworker-fault=[]\n"))
+
+    def test_daemon_and_store_fault_features_stay_owned_and_off(self):
+        # #214: daemon-fault belongs to layerfs-daemon workspace paths and
+        # layerfs-store-service reclaim; store-fault belongs to
+        # layerfs-persistence upgrade/session and layerfs-store admin/backup.
+        daemon_switch = '#[cfg(feature = "daemon-fault")]\npub mod fault;'
+        for path in (
+            Path("engine/crates/layerfs-daemon/src/workspace/mod.rs"),
+            Path("engine/crates/layerfs-daemon/src/workspace/fault.rs"),
+            Path("engine/crates/layerfs-daemon/src/workspace/route/dispatch.rs"),
+            Path("engine/crates/layerfs-store-service/src/workspace/owner/reclaim/drainer.rs"),
+        ):
+            self.assertFalse(violations(path, daemon_switch), path)
+            self.assertFalse(violations(path, '#[cfg(not(feature = "daemon-fault"))]\nmod plain;'), path)
+        for path in (
+            Path("engine/crates/layerfs-daemon/src/application/connection/workers.rs"),
+            Path("engine/crates/layerfs-daemon/src/workspace/status/doctor.rs"),
+            Path("engine/crates/layerfs-store-service/src/families/store/mod.rs"),
+            Path("control/crates/layerfs-store/src/admin/fault.rs"),
+        ):
+            self.assertTrue(violations(path, daemon_switch), path)
+        self.assertTrue(
+            violations(
+                Path("engine/crates/layerfs-daemon/src/workspace/fault.rs"),
+                'fn f() -> bool { cfg!(feature = "daemon-fault") }',
+            )
+        )
+        self.assertTrue(
+            violations(
+                Path("engine/crates/layerfs-daemon/src/workspace/fault.rs"),
+                '#[cfg(all(feature = "daemon-fault", feature = "store-fault"))]\nmod mixed;',
+            )
+        )
+
+        store_switch = '#[cfg(feature = "store-fault")]\npub mod fault;'
+        for path in (
+            Path("engine/crates/layerfs-persistence/src/backend/mod.rs"),
+            Path("engine/crates/layerfs-persistence/src/backend/fault.rs"),
+            Path("engine/crates/layerfs-persistence/src/backend/sqlite/upgrade/run.rs"),
+            Path("engine/crates/layerfs-persistence/src/backend/sqlite/session/checkpointer.rs"),
+            Path("engine/crates/layerfs-persistence/src/backend/postgresql/upgrade/run.rs"),
+            Path("engine/crates/layerfs-persistence/src/internals.rs"),
+            Path("control/crates/layerfs-store/src/admin/mod.rs"),
+            Path("control/crates/layerfs-store/src/admin/fault.rs"),
+            Path("control/crates/layerfs-store/src/admin/maintenance/upgrade.rs"),
+            Path("control/crates/layerfs-store/src/admin/open/close.rs"),
+            Path("control/crates/layerfs-store/src/backup/jobs/progress.rs"),
+        ):
+            self.assertFalse(violations(path, store_switch), path)
+        for path in (
+            Path("engine/crates/layerfs-persistence/src/lib.rs"),
+            Path("engine/crates/layerfs-persistence/src/gc/compact.rs"),
+            Path("control/crates/layerfs-store/src/data/project/mod.rs"),
+            Path("api/crates/layerfs-api/src/worker/fault.rs"),
+        ):
+            self.assertTrue(violations(path, store_switch), path)
+
+        reclaim = '[package]\nname="layerfs-store-service"\n[features]\n'
+        self.assertFalse(fault_feature_violations(reclaim + "daemon-fault=[]\n"))
+        self.assertTrue(fault_feature_violations(reclaim + 'default=["daemon-fault"]\n'))
+        self.assertTrue(fault_feature_violations(reclaim + 'other=["daemon-fault"]\n'))
+
+        daemon = '[package]\nname="layerfs-daemon"\n[features]\n'
+        self.assertFalse(fault_feature_violations(daemon + 'daemon-fault=["layerfs-store-service/daemon-fault"]\n'))
+        self.assertTrue(fault_feature_violations(daemon + 'daemon-fault=["layerfs-persistence/store-fault"]\n'))
+        self.assertTrue(fault_feature_violations(daemon + 'default=["daemon-fault"]\n'))
+
+        persistence = '[package]\nname="layerfs-persistence"\n[features]\n'
+        self.assertFalse(fault_feature_violations(persistence + "store-fault=[]\n"))
+        self.assertTrue(fault_feature_violations(persistence + 'default=["store-fault"]\n'))
+
+        store = '[package]\nname="layerfs-store"\n[features]\n'
+        self.assertFalse(fault_feature_violations(store + 'store-fault=["layerfs-persistence/store-fault"]\n'))
+        self.assertTrue(fault_feature_violations(store + 'machine=["store-fault"]\n'))
+        self.assertTrue(fault_feature_violations(store + 'default=["layerfs-persistence/store-fault"]\n'))
+
+        stage = Path("control/crates/layerfs-store/src/admin/stage.rs")
+        self.assertFalse(violations(stage, store_switch))
+        self.assertFalse(violations(stage, '#[cfg(not(feature = "store-fault"))]\nmacro_rules! stage { () => {}; }'))
+        cli = '[package]\nname="layerfs-cli"\n[features]\n'
+        self.assertFalse(fault_feature_violations(cli + 'store-fault=["layerfs-store/store-fault"]\n'))
+        self.assertTrue(fault_feature_violations(cli + 'store-fault=["layerfs-persistence/store-fault"]\n'))
+        self.assertTrue(fault_feature_violations(cli + 'default=["store-fault"]\n'))
+        self.assertTrue(violations(Path("api/crates/layerfs-cli/src/main.rs"), store_switch))
+
+        api = '[package]\nname="layerfs-api"\n'
+        self.assertTrue(fault_feature_violations(api + "[features]\nstore-fault=[]\n"))
+        self.assertTrue(fault_feature_violations(api + "[features]\ndaemon-fault=[]\n"))
+        self.assertTrue(
+            fault_feature_violations(api + '[dependencies]\nlayerfs-store={path="../s",features=["store-fault"]}\n')
+        )
+        self.assertTrue(
+            fault_feature_violations(
+                api + '[dev-dependencies]\nlayerfs-daemon={path="../d",features=["daemon-fault"]}\n'
+            )
+        )
+        self.assertTrue(
+            fault_feature_violations(
+                '[workspace]\n[workspace.dependencies]\nlayerfs-daemon={path="d",features=["daemon-fault"]}\n'
+            )
+        )
+        self.assertTrue(
+            fault_feature_violations(
+                '[workspace]\n[workspace.dependencies]\nlayerfs-store={path="s",features=["store-fault"]}\n'
             )
         )
 
@@ -57,7 +286,7 @@ class ProductBoundaryTests(unittest.TestCase):
         sql = Path("engine/crates/layerfs-overlay/sql/schema.sql")
         self.assertTrue(violations(sql, "CREATE TABLE scratch (value BLOB);"))
         self.assertFalse(violations(sql, "CREATE TABLE operation_record (value BLOB);"))
-        bridge = Path("engine/crates/layerfs-bridge/src/native/channel.rs")
+        bridge = Path("engine/crates/layerfs-protocol/src/native/channel.rs")
         self.assertFalse(violations(bridge, "pub struct ScratchBuffer;"))
 
     def test_daemon_store_is_provider_independent(self):
@@ -65,36 +294,122 @@ class ProductBoundaryTests(unittest.TestCase):
         for source in ["use layerfs_storage::Storage;", "use layerfs_history::HistoryCatalog;"]:
             self.assertFalse(violations(path, source))
         for source in [
-            "use layerfs_persistence::Handles;",
+            "use layerfs_persistence::SqliteHandles;",
             "use layerfs_sdk::RemoteObjects;",
             "use rusqlite::Connection;",
             "use std::path::{Path, PathBuf};",
         ]:
             self.assertTrue(violations(path, source))
         bootstrap = Path("engine/crates/layerfs-daemon/src/bootstrap.rs")
-        self.assertFalse(violations(bootstrap, "use layerfs_persistence::Handles;"))
+        self.assertFalse(violations(bootstrap, "use layerfs_persistence::SqliteHandles;"))
 
     def test_persistence_seal_ffi_is_limited_to_the_authorized_module(self):
         base = Path("engine/crates/layerfs-persistence/src")
         ffi = "fn seal() { unsafe { file_control(); } }"
-        self.assertFalse(unsafe_violations(base / "backend/sqlite/file_control.rs", ffi))
-        for sibling in ["backend/sqlite/seal.rs", "store/seal.rs", "backend/sqlite/connection.rs"]:
+        self.assertFalse(unsafe_violations(base / "backend/sqlite/lifecycle/file_control.rs", ffi))
+        for sibling in ["backend/sqlite/lifecycle/seal.rs", "store/seal.rs", "backend/sqlite/session/connection.rs"]:
             self.assertTrue(unsafe_violations(base / sibling, ffi))
         self.assertFalse(unsafe_violations(base / "lib.rs", "#![deny(unsafe_code)]"))
         self.assertTrue(unsafe_violations(base / "lib.rs", "pub mod store;"))
+
+    def test_a_checkout_under_src_and_crates_folders_is_judged_from_its_root(self):
+        ffi = "fn seal() { unsafe { file_control(); } }"
+        switch = '#[cfg(feature = "worker-fault")]\nmod fault;'
+        files = {
+            "engine/crates/layerfs-persistence/src/backend/sqlite/lifecycle/file_control.rs": ffi,
+            "engine/crates/layerfs-persistence/src/store/seal.rs": ffi,
+            "api/crates/layerfs-api/src/worker/serve.rs": switch,
+        }
+        with TemporaryDirectory() as directory:
+            # the lab mounts a checkout at lab/mnt/<task>/src
+            root = Path(directory) / "crates" / "src"
+            for relative, source in files.items():
+                (root / relative).parent.mkdir(parents=True, exist_ok=True)
+                (root / relative).write_text(source)
+            found = source_findings(root, sorted(root / relative for relative in files))
+        self.assertEqual(
+            found,
+            [
+                (
+                    Path("engine/crates/layerfs-persistence/src/store/seal.rs"),
+                    1,
+                    "unsafe outside the audited module boundary; see core/AGENTS.md",
+                )
+            ],
+        )
 
     def test_retired_transport_paths_cannot_return(self):
         for relative in (
             "layerfs-api/src/client/call.rs",
             "layerfs-api/src/runtime/owner.rs",
             "layerfs-daemon/src/upstream/owner.rs",
-            "layerfs-bridge/src/codec/frame.rs",
-            "layerfs-bridge/src/contract/frame.rs",
-            "layerfs-bridge/src/native/framing.rs",
+            "layerfs-protocol/src/codec/frame.rs",
+            "layerfs-protocol/src/contract/frame.rs",
+            "layerfs-protocol/src/native/framing.rs",
             "layerfs-api/core/src/lib.rs",
         ):
             findings = violations(Path("core/crates") / relative, "pub use std::io::Read;")
             self.assertTrue(any("retired host-mediated" in message for _, message in findings), relative)
+
+    def test_536_moved_paths_cannot_return(self):
+        for relative in (
+            "api/crates/layerfs-api/src/host/sync.rs",
+            "api/crates/layerfs-api/src/family/stores.rs",
+            "api/crates/layerfs-api/src/fs/read.rs",
+            "control/crates/layerfs-inspect/src/calls/table.rs",
+            "control/crates/layerfs-inspect/src/host/sync.rs",
+            "control/crates/layerfs-inspect/src/operator/mod.rs",
+            "engine/crates/layerfs-store-service/src/remote/push.rs",
+        ):
+            findings = violations(Path(relative), "pub use std::io::Read;")
+            self.assertTrue(any("retired by #536" in message for _, message in findings), relative)
+        # layerfs-project#107: the call machinery lives in layerfs-api again
+        for relative in (
+            "api/crates/layerfs-api/src/families/store/push.rs",
+            "api/crates/layerfs-api/src/dispatch/table.rs",
+        ):
+            clean = violations(Path(relative), "pub use std::io::Read;")
+            self.assertFalse(any("retired by #536" in message for _, message in clean), relative)
+
+    def test_d11_idle_stop_and_on_demand_start_cannot_return(self):
+        for relative in (
+            "control/crates/layerfs-inspect/src/machine/worker/idle.rs",
+            "engine/crates/layerfs-daemon/src/application/idle.rs",
+        ):
+            findings = violations(Path(relative), "pub use std::io::Read;")
+            self.assertTrue(any("#535 D11" in message for _, message in findings), relative)
+        for source in (
+            "pub fn serve_until_idle() {}",
+            "const IDLE_EXIT_S: u32 = 120;",
+            "let x = limits.idle_exit_s;",
+            "Start::OnDemand",
+            'std::env::var("LAYERFS_WORKER_POWEROFF")',
+            "fn guest_stop(self) {}",
+        ):
+            findings = violations(Path("control/crates/layerfs-inspect/src/common/place.rs"), source)
+            self.assertTrue(any("#535 D11" in message for _, message in findings), source)
+        # the Store connection reaper is not lifecycle
+        reaper = "pub const IDLE: Duration = Duration::from_secs(60); fn close_idle() {}"
+        clean = violations(Path("control/crates/layerfs-inspect/src/store/open.rs"), reaper)
+        self.assertFalse(any("#535 D11" in message for _, message in clean))
+
+    def test_d11_amendment_admits_only_the_host_daemon_idle_exit(self):
+        marker = 'pub const IDLE_EXIT: &str = "LAYERFS_DAEMON_IDLE_EXIT";'
+        for relative in (
+            "engine/crates/layerfs-daemon/src/application/startup/idle.rs",
+            "engine/crates/layerfs-protocol/src/provision/daemon_setup.rs",
+        ):
+            clean = violations(Path(relative), marker)
+            self.assertFalse(any("#535 D11" in message for _, message in clean), relative)
+        # anywhere else the marker and an idle.rs are still refused
+        for relative in (
+            "engine/crates/layerfs-daemon/src/application/connection/slots.rs",
+            "control/crates/layerfs-sandbox/src/lifecycle/serve.rs",
+        ):
+            findings = violations(Path(relative), marker)
+            self.assertTrue(any("#535 D11" in message for _, message in findings), relative)
+        findings = violations(Path("engine/crates/layerfs-daemon/src/application/idle.rs"), "pub use std::io::Read;")
+        self.assertTrue(any("#535 D11" in message for _, message in findings))
 
     def test_retired_packages_cannot_return(self):
         self.assertEqual(
@@ -115,24 +430,69 @@ class ProductBoundaryTests(unittest.TestCase):
             self.assertTrue(dependency_violations(f'[package]\nname="{name}"\n'), name)
 
     def test_sdk_source_edges_and_unsafe_boundary(self):
-        path = Path("engine/crates/layerfs-api/src/project/init.rs")
-        self.assertFalse(violations(path, "use layerfs_persistence::Handles;"))
+        path = Path("control/crates/layerfs-store/src/data/project/init/worker.rs")
+        self.assertFalse(violations(path, "use layerfs_persistence::SqliteHandles;"))
+        # #106: what spans entities no longer opens a Store itself
+        control_src = Path("control/crates/layerfs-inspect/src/doctor/scan.rs")
+        self.assertTrue(violations(control_src, "use layerfs_persistence::SqliteHandles;"))
         self.assertTrue(violations(path, "use layerfs_server::Server;"))
         self.assertTrue(unsafe_violations(path, "unsafe fn extend_lifetime() {}"))
-        root = Path("engine/crates/layerfs-api/src/lib.rs")
+        root = Path("api/crates/layerfs-api/src/lib.rs")
         self.assertTrue(unsafe_violations(root, "mod init;"))
         self.assertFalse(unsafe_violations(root, "#![forbid(unsafe_code)]\nmod init;"))
 
     def test_sandbox_active_edges_and_unsafe_boundary(self):
-        path = Path("engine/crates/layerfs-sandbox/src/backend/docker/http.rs")
+        path = Path("control/crates/layerfs-sandbox/src/runtime/dispatch.rs")
         self.assertTrue(unsafe_violations(path, "unsafe fn signal_pid() {}"))
-        self.assertFalse(unsafe_violations(Path("engine/crates/layerfs-sandbox/src/lib.rs"), "#![forbid(unsafe_code)]"))
+        self.assertFalse(unsafe_violations(Path("control/crates/layerfs-sandbox/src/lib.rs"), "#![deny(unsafe_code)]"))
+        self.assertTrue(unsafe_violations(Path("control/crates/layerfs-sandbox/src/lib.rs"), "#![forbid(unsafe_code)]"))
+        # #112: the macOS process facts moved with LocalProcess to the bridge;
+        # the driver's remaining darwin.rs (mount facts) is no allowance.
+        darwin = Path("engine/crates/layerfs-os/src/process/darwin.rs")
+        self.assertFalse(unsafe_violations(darwin, "fn f() { unsafe { libc::proc_listallpids(); } }"))
+        left = Path("control/crates/layerfs-sandbox/src/backend/process/macos/darwin.rs")
+        self.assertTrue(unsafe_violations(left, "fn f() { unsafe { libc::proc_listallpids(); } }"))
+        # #833 review: a spawned host worker's descriptors marked close-on-exec
+        inherit = Path("engine/crates/layerfs-os/src/process/inherit.rs")
+        self.assertFalse(unsafe_violations(inherit, "fn f() { unsafe { command.pre_exec(mark); } }"))
+        # layerfs-project#373 review 7: the CLI's handler after a failed signal wait
+        exit_on = Path("engine/crates/layerfs-os/src/process/exit_on.rs")
+        self.assertFalse(unsafe_violations(exit_on, "fn f() { unsafe { libc::_exit(3) } }"))
+        for sibling in ("process/identity.rs", "process/linux.rs", "process/mod.rs", "runtime.rs"):
+            with self.subTest(sibling=sibling):
+                path = Path("engine/crates/layerfs-os/src") / sibling
+                self.assertTrue(unsafe_violations(path, "fn f() { unsafe { call(); } }"))
+        bridge_root = Path("engine/crates/layerfs-os/src/lib.rs")
+        self.assertFalse(unsafe_violations(bridge_root, "#![deny(unsafe_code)]"))
+        self.assertTrue(unsafe_violations(bridge_root, "mod process;"))
+        # the second audited file: the namespaces command filter (D-8)
+        seccomp = Path("control/crates/layerfs-sandbox/src/backend/namespaces/seccomp.rs")
+        self.assertFalse(unsafe_violations(seccomp, "fn f() { unsafe { libc::prctl(22, 2, p); } }"))
+        for sibling in (
+            "backend/namespaces/linux/mounts.rs",
+            "backend/namespaces/network/setup.rs",
+            "backend/process/groups.rs",
+            "bin/layerfs-sandbox-helper/exec.rs",
+        ):
+            with self.subTest(sibling=sibling):
+                path = Path("control/crates/layerfs-sandbox/src") / sibling
+                self.assertTrue(unsafe_violations(path, "fn f() { unsafe { libc::prctl(22, 2, p); } }"))
+        # the audited file of one crate is no allowance in another
+        other = Path("control/crates/layerfs-machine/src/backend/namespaces/seccomp.rs")
+        self.assertTrue(unsafe_violations(other, "fn f() { unsafe { call(); } }"))
+        self.assertTrue(
+            unsafe_violations(
+                Path("control/crates/layerfs-sandbox/src/backend/process/macos/mounts.rs"),
+                "fn f() { unsafe { call(); } }",
+            )
+        )
+        # #828: the driver joined the Sandbox entity crate, which hands its
+        # daemon a sealed Store (layerfs-persistence) as the entity did.
         prefix = '[package]\nname="layerfs-sandbox"\n[dependencies]\n'
         for dependency in (
             "layerfs-api-core",
             "layerfs-server",
             "layerfs-daemon",
-            "layerfs-persistence",
             "layerfs-api",
         ):
             self.assertTrue(dependency_violations(prefix + f'{dependency}={{path="../{dependency}"}}'))
@@ -142,25 +502,123 @@ class ProductBoundaryTests(unittest.TestCase):
             )
         )
 
+    def test_control_layer_edges(self):
+        # core < engine < control < api (#535, #101 D-6): an engine crate
+        # reaching a control crate is an upward edge, production or dev.
+        prefix = '[package]\nname="layerfs-daemon"\n[dependencies]\n'
+        findings = dependency_violations(prefix + 'layerfs-sandbox={path="../layerfs-sandbox"}')
+        self.assertTrue(any("upward" in message for _, message in findings), findings)
+        dev = '[package]\nname="layerfs-daemon"\n[dev-dependencies]\n'
+        findings = dependency_violations(dev + 'layerfs-sandbox={path="../layerfs-sandbox"}')
+        self.assertTrue(any("upward" in message for _, message in findings), findings)
+        self.assertTrue(
+            violations(Path("engine/crates/layerfs-daemon/src/commands.rs"), "use layerfs_sandbox::Sandbox;")
+        )
+        # A control crate may depend on engine and core crates, and on
+        # control siblings inside its allowlist.
+        self.assertFalse(layer_violations("layerfs-sandbox", "layerfs-daemon", "dependencies"))
+        self.assertFalse(layer_violations("layerfs-sandbox", "layerfs-content", "dev-dependencies"))
+        self.assertFalse(
+            dependency_violations(
+                '[package]\nname="layerfs-machine"\n[dependencies]\nlayerfs-home={path="../layerfs-home"}'
+            )
+        )
+        # #828: the entity chain home < machine < store < sandbox < workspace
+        # < inspect; a machine never reaches a Sandbox.
+        self.assertTrue(
+            dependency_violations(
+                '[package]\nname="layerfs-machine"\n[dependencies]\nlayerfs-sandbox={path="../layerfs-sandbox"}'
+            )
+        )
+        machine_up = '[package]\nname="layerfs-daemon"\n[dependencies]\n'
+        findings = dependency_violations(machine_up + 'layerfs-machine={path="../layerfs-machine"}')
+        self.assertTrue(any("upward" in message for _, message in findings), findings)
+        # NFS reaches FUSE's kernel ports through mount-ports, never fuse.
+        findings = dependency_violations(
+            '[package]\nname="layerfs-nfs"\n[dependencies]\nlayerfs-fuse={path="../layerfs-fuse"}'
+        )
+        self.assertTrue(findings, findings)
+        self.assertFalse(
+            dependency_violations('[package]\nname="layerfs-nfs"\n[dependencies]\nlayerfs-vfs={path="../layerfs-vfs"}')
+        )
+        findings = dependency_violations(
+            '[package]\nname="layerfs-store-service"\n[dependencies]\nlayerfs-store={path="../../../control/crates/layerfs-store"}'
+        )
+        self.assertTrue(any("upward" in message for _, message in findings), findings)
+        self.assertFalse(
+            dependency_violations(
+                '[package]\nname="layerfs-store"\n[dependencies]\nlayerfs-store-service={path="../../../engine/crates/layerfs-store-service"}\nlayerfs-persistence={path="../../../engine/crates/layerfs-persistence"}\nlayerfs-storage={path="../../../core/crates/layerfs-storage"}'
+            )
+        )
+        self.assertTrue(
+            any(
+                "upward" in message for _, message in layer_violations("layerfs-sandbox", "layerfs-api", "dependencies")
+            )
+        )
+        # D-2: the management library is a control crate under layerfs-api.
+        self.assertTrue(
+            any(
+                "upward" in message for _, message in layer_violations("layerfs-inspect", "layerfs-api", "dependencies")
+            )
+        )
+        self.assertFalse(layer_violations("layerfs-api", "layerfs-inspect", "dependencies"))
+
     def test_bridge_control_reuses_domain_records_without_engine_edges(self):
-        prefix = '[package]\nname="layerfs-bridge"\n[dependencies]\n'
+        prefix = '[package]\nname="layerfs-protocol"\n[dependencies]\n'
         for dependency in ("layerfs-content", "layerfs-history"):
             self.assertFalse(dependency_violations(prefix + f'{dependency}={{path="../{dependency}"}}'))
         for dependency in ("layerfs-persistence", "layerfs-api", "layerfs-daemon", "layerfs-overlay"):
             self.assertTrue(dependency_violations(prefix + f'{dependency}={{path="../{dependency}"}}'))
 
     def test_sdk_dependency_edges(self):
+        # #536: the call surface reaches records, machines and Stores only
+        # through the management library, which holds the old api edges.
         prefix = '[package]\nname="layerfs-api"\n[dependencies]\n'
-        self.assertFalse(dependency_violations(prefix + 'layerfs-persistence={path="../../layerfs-persistence"}'))
-        self.assertTrue(dependency_violations(prefix + 'layerfs-server={path="../../layerfs-server"}'))
-        self.assertFalse(dependency_violations(prefix + 'layerfs-project={path="../../layerfs-project"}'))
-        self.assertTrue(dependency_violations(prefix + 'layerfs-workspace={path="../../layerfs-workspace"}'))
+        self.assertFalse(dependency_violations(prefix + 'layerfs-inspect={path="../layerfs-inspect"}'))
+        self.assertFalse(dependency_violations(prefix + 'layerfs-protocol={path="../../layerfs-protocol"}'))
+        self.assertTrue(dependency_violations(prefix + 'layerfs-persistence={path="../../layerfs-persistence"}'))
+        self.assertTrue(dependency_violations(prefix + 'layerfs-project={path="../../layerfs-project"}'))
+        self.assertTrue(
+            violations(Path("api/crates/layerfs-api/src/families/store/push.rs"), "use layerfs_project::Init;")
+        )
+        self.assertFalse(
+            violations(Path("api/crates/layerfs-api/src/families/store/push.rs"), "use layerfs_inspect::family;")
+        )
+        control = '[package]\nname="layerfs-inspect"\n[dependencies]\n'
+        self.assertTrue(dependency_violations(control + 'layerfs-persistence={path="../../layerfs-persistence"}'))
+        store = '[package]\nname="layerfs-store"\n[dependencies]\n'
+        self.assertFalse(dependency_violations(store + 'layerfs-persistence={path="../../layerfs-persistence"}'))
+        # rule 5 and the chain: the home knows no entity, an entity never points up
+        home = '[package]\nname="layerfs-home"\n[dependencies]\n'
+        self.assertTrue(dependency_violations(home + 'layerfs-machine={path="../layerfs-machine"}'))
+        # #112: nor any driver; process identity comes from the bridge
+        for driver in ("layerfs-sandbox", "layerfs-machine", "layerfs-store"):
+            with self.subTest(driver=driver):
+                self.assertTrue(dependency_violations(home + f'{driver}={{path="../{driver}"}}'))
+        self.assertFalse(
+            dependency_violations(home + 'layerfs-protocol={path="../../../engine/crates/layerfs-protocol"}')
+        )
+        machine = '[package]\nname="layerfs-machine"\n[dependencies]\n'
+        self.assertTrue(dependency_violations(machine + 'layerfs-store={path="../layerfs-store"}'))
+        sandbox = '[package]\nname="layerfs-sandbox"\n[dependencies]\n'
+        self.assertTrue(dependency_violations(sandbox + 'layerfs-inspect={path="../layerfs-inspect"}'))
+        self.assertFalse(dependency_violations(sandbox + 'layerfs-store={path="../layerfs-store"}'))
+        self.assertTrue(dependency_violations(control + 'layerfs-server={path="../../layerfs-server"}'))
+        self.assertFalse(dependency_violations(control + 'layerfs-project={path="../../layerfs-project"}'))
+        self.assertTrue(dependency_violations(control + 'layerfs-vfs={path="../../layerfs-vfs"}'))
+        self.assertTrue(dependency_violations(control + 'layerfs-api={path="../layerfs-api"}'))
+        self.assertTrue(unsafe_violations(Path("control/crates/layerfs-inspect/src/lib.rs"), "pub mod home;"))
+        self.assertFalse(
+            unsafe_violations(
+                Path("control/crates/layerfs-inspect/src/lib.rs"), "#![forbid(unsafe_code)]\npub mod home;"
+            )
+        )
 
     def test_daemon_direct_store_and_control_edges_without_host_runtime(self):
         prefix = '[package]\nname="layerfs-daemon"\n[dependencies]\n'
         path = Path("engine/crates/layerfs-daemon/src/bootstrap.rs")
         for dependency in (
-            "layerfs-bridge",
+            "layerfs-protocol",
             "layerfs-content",
             "layerfs-storage",
             "layerfs-history",
@@ -174,15 +632,17 @@ class ProductBoundaryTests(unittest.TestCase):
         self.assertTrue(violations(path, "use layerfs_api::Runtime;"))
         sdk = '[package]\nname="layerfs-api"\n[dependencies]\n'
         self.assertTrue(dependency_violations(sdk + 'layerfs-daemon={path="../../layerfs-daemon"}'))
-        self.assertTrue(violations(Path("engine/crates/layerfs-api/src/project/init.rs"), "use layerfs_daemon::Owner;"))
+        self.assertTrue(
+            violations(Path("api/crates/layerfs-api/src/families/project/init.rs"), "use layerfs_daemon::Owner;")
+        )
 
     def test_store_service_engine_edges(self):
         prefix = '[package]\nname="layerfs-store-service"\n[dependencies]\n'
-        for dependency in ("layerfs-persistence", "layerfs-workspace", "layerfs-overlay", "layerfs-bridge"):
+        for dependency in ("layerfs-persistence", "layerfs-vfs", "layerfs-overlay", "layerfs-protocol"):
             self.assertFalse(dependency_violations(prefix + f'{dependency}={{path="../{dependency}"}}'))
         for dependency in ("layerfs-daemon", "layerfs-api", "layerfs-fuse", "layerfs-sandbox"):
             self.assertTrue(dependency_violations(prefix + f'{dependency}={{path="../{dependency}"}}'))
-        for package in ("layerfs-api", "layerfs-daemon"):
+        for package in ("layerfs-inspect", "layerfs-daemon"):
             source = f'[package]\nname="{package}"\n[dependencies]\nlayerfs-store-service={{path="../layerfs-store-service"}}\n'
             self.assertFalse(dependency_violations(source))
         self.assertTrue(
@@ -199,38 +659,38 @@ class ProductBoundaryTests(unittest.TestCase):
 
     def test_workspace_composition_edges_preserve_domain_and_reverse_boundaries(self):
         for package in ("layerfs-api", "layerfs-daemon"):
-            source = f'[package]\nname="{package}"\n[dependencies]\nlayerfs-workspace={{path="../layerfs-workspace"}}\n'
+            source = f'[package]\nname="{package}"\n[dependencies]\nlayerfs-vfs={{path="../layerfs-vfs"}}\n'
             self.assertEqual(bool(dependency_violations(source)), package == "layerfs-api")
             path = (
-                Path("engine/crates/layerfs-api/src/project/init.rs")
+                Path("api/crates/layerfs-api/src/families/project/init.rs")
                 if package == "layerfs-api"
                 else Path("engine/crates/layerfs-daemon/src/commands.rs")
             )
-            self.assertEqual(bool(violations(path, "use layerfs_workspace::Workspace;")), package == "layerfs-api")
+            self.assertEqual(bool(violations(path, "use layerfs_vfs::Workspace;")), package == "layerfs-api")
             self.assertTrue(violations(path, "use layerfs_server::Server;"))
         self.assertTrue(
             dependency_violations(
-                '[package]\nname="layerfs-workspace"\n[dependencies]\nlayerfs-daemon={path="../layerfs-daemon"}\n'
+                '[package]\nname="layerfs-vfs"\n[dependencies]\nlayerfs-daemon={path="../layerfs-daemon"}\n'
             )
         )
         self.assertTrue(
             dependency_violations(
-                '[package]\nname="layerfs-content"\n[dependencies]\nlayerfs-workspace={path="../layerfs-workspace"}\n'
+                '[package]\nname="layerfs-content"\n[dependencies]\nlayerfs-vfs={path="../layerfs-vfs"}\n'
             )
         )
 
     def test_cluster1_dependency_edges(self):
         for package in ("layerfs-storage", "layerfs-history", "layerfs-project", "layerfs-content"):
-            for dependency in ("layerfs-s3", "layerfs-metadata", "layerfs-workspace", "layerfs-api"):
+            for dependency in ("layerfs-s3", "layerfs-metadata", "layerfs-vfs", "layerfs-api"):
                 for table in ("dependencies", "build-dependencies", "target.'cfg(unix)'.dependencies"):
                     source = f'[package]\nname="{package}"\n[{table}]\nrenamed={{package="{dependency}",path="../{dependency}"}}\n'
                     self.assertTrue(dependency_violations(source))
                 source = f'[package]\nname="{package}"\n[dev-dependencies]\n"{dependency}"={{path="../{dependency}"}}\n'
-                # Dev edges now obey layers too; project -> workspace and project ->
-                # layerfs-api stay within engine.
+                # Dev edges now obey layers too; project -> workspace stays within
+                # engine, while project -> layerfs-api is an upward edge into api.
                 self.assertEqual(
                     bool(dependency_violations(source)),
-                    not (package == "layerfs-project" and dependency in ("layerfs-workspace", "layerfs-api")),
+                    not (package == "layerfs-project" and dependency == "layerfs-vfs"),
                 )
         self.assertFalse(
             dependency_violations(
@@ -239,7 +699,7 @@ class ProductBoundaryTests(unittest.TestCase):
         )
         self.assertTrue(
             dependency_violations(
-                '[package]\nname="layerfs-persistence"\n[dependencies]\nlayerfs-workspace={path="../layerfs-workspace"}\n'
+                '[package]\nname="layerfs-persistence"\n[dependencies]\nlayerfs-vfs={path="../layerfs-vfs"}\n'
             )
         )
 
@@ -268,14 +728,14 @@ class ProductBoundaryTests(unittest.TestCase):
             path = Path("core/crates") / folder / "src" / "implementation.rs"
             self.assertTrue(violations(path, "use layerfs_s3::S3Objects;"))
             self.assertTrue(violations(path, "// layerfs-metadata owns this"))
-            self.assertTrue(violations(path, "use layerfs_workspace::Workspace;"))
+            self.assertTrue(violations(path, "use layerfs_vfs::Workspace;"))
         path = Path("engine/crates/layerfs-persistence/src/implementation.rs")
         self.assertFalse(violations(path, "use layerfs_storage::port::MetadataStore;"))
         self.assertTrue(violations(path, "use layerfs_s3::S3Objects;"))
 
     def test_project_store_composition_uses_approved_engine_edges(self):
         path = Path("engine/crates/layerfs-project/src/store/init.rs")
-        for dependency in ("layerfs-persistence", "layerfs-bridge"):
+        for dependency in ("layerfs-persistence", "layerfs-protocol"):
             self.assertFalse(violations(path, f"use {dependency.replace('-', '_')}::PublicType;"))
             self.assertFalse(
                 dependency_violations(
@@ -283,7 +743,7 @@ class ProductBoundaryTests(unittest.TestCase):
                 )
             )
         self.assertTrue(violations(path, "use layerfs_api::ProjectApi;"))
-        self.assertTrue(violations(path, "use layerfs_workspace::Workspace;"))
+        self.assertTrue(violations(path, "use layerfs_vfs::Workspace;"))
 
     def test_storage_encoding_engine_boundary(self):
         for folder in ("encoding", "pack"):
@@ -391,7 +851,7 @@ class ProductBoundaryTests(unittest.TestCase):
     def test_flat_api_product_scope(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
-            package = root / "engine/crates/layerfs-api"
+            package = root / "api/crates/layerfs-api"
             for name in ("src/lib.rs", "src/fs/read.rs", "tests/route.rs", "examples/demo.rs"):
                 path = package / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -409,7 +869,7 @@ class ProductBoundaryTests(unittest.TestCase):
             for relative, name in (
                 ("core/crates/layerfs-content", "layerfs-content"),
                 ("engine/crates/layerfs-project", "layerfs-project"),
-                ("engine/crates/layerfs-node", "layerfs-node"),
+                ("api/crates/layerfs-node", "layerfs-node"),
                 ("api/layerfs-new", "layerfs-new"),
             ):
                 package = root / relative
@@ -426,19 +886,338 @@ class ProductBoundaryTests(unittest.TestCase):
             core = root / "core"
             for path in (
                 core / "crates/store/src/lib.rs",
-                root / "engine/crates/layerfs-node/src/lib.rs",
-                root / "api/agent/src/index.js",
+                root / "api/crates/layerfs-node/src/lib.rs",
+                root / "api/node/src/index.js",
+                root / "api/mcp/src/server.js",
             ):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("")
-            (root / "engine/crates/layerfs-node/Cargo.toml").write_text('[package]\nname="layerfs-node"\n')
+            (root / "api/crates/layerfs-node/Cargo.toml").write_text('[package]\nname="layerfs-node"\n')
+            for package in ("node", "mcp"):
+                (root / "api" / package / "package.json").write_text('{"name":"x"}\n')
             everything = [str(p.relative_to(root)) for p in production_files(core.parent)]
-            self.assertIn("engine/crates/layerfs-node/src/lib.rs", everything)
-            self.assertIn("api/agent/src/index.js", everything)
+            self.assertIn("api/crates/layerfs-node/src/lib.rs", everything)
+            self.assertIn("api/node/src/index.js", everything)
+            self.assertIn("api/mcp/src/server.js", everything)
             self.assertEqual(
                 [str(p.relative_to(root)) for p in production_files(core.parent, include_sdk=False)],
                 ["core/crates/store/src/lib.rs"],
             )
+
+    def test_javascript_packages_are_found_by_manifest(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in (
+                "api/node/package.json",
+                "api/node/src/index.js",
+                "api/node/src/deep/values.js",
+                "api/node/src/feature.js/index.js",
+                "api/mcp/package.json",
+                "api/mcp/src/server.js",
+                "api/cli/package.json",
+                "api/node/test/calls.test.js",
+                "api/node/src/node_modules/dep/index.js",
+                "api/node/src/index.d.ts",
+                "api/tools/src/extra.js",
+                "api/node_modules/dep/package.json",
+                "api/node_modules/dep/src/index.js",
+                "tools/devkit/package.json",
+                "tools/devkit/src/plot.js",
+            ):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("")
+            self.assertEqual(
+                [str(p.relative_to(root)) for p in production_files(root)],
+                [
+                    "api/mcp/src/server.js",
+                    "api/node/src/deep/values.js",
+                    "api/node/src/feature.js/index.js",
+                    "api/node/src/index.js",
+                ],
+            )
+            self.assertEqual(production_files(root, include_sdk=False), [])
+
+    def test_javascript_packages_obey_the_production_file_limit(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for package, name, lines in (
+                ("node", "index.js", 1000),
+                ("mcp", "server.js", 1000),
+                ("mcp", "tools.js", 999),
+            ):
+                source = root / "api" / package / "src"
+                source.mkdir(parents=True, exist_ok=True)
+                (root / "api" / package / "package.json").write_text('{"name":"x"}\n')
+                (source / name).write_text("// line\n" * lines)
+            reported = {}
+            for path in production_files(root):
+                reasons = violations(path, path.read_text())
+                if reasons:
+                    reported[str(path.relative_to(root))] = [line for line, _ in reasons]
+            self.assertEqual(reported, {"api/mcp/src/server.js": [1000], "api/node/src/index.js": [1000]})
+
+
+class BareThreadStart(unittest.TestCase):
+    """layerfs-project#213: a thread the OS refuses to start must be the call's refusal, so
+    product code never starts one through a path or name that panics on the refusal."""
+
+    def refuses(self, source, lines):
+        """`source` holds a bare thread start at exactly `lines` and nothing else the guard refuses."""
+        self.assertEqual(violations(Path("spawn.rs"), source), [(line, BARE_SPAWN) for line in lines], source)
+
+    def test_paths_and_imported_names_are_refused_at_their_lines(self):
+        for source, lines in (
+            ("fn f() {\n    std::thread::spawn(|| {});\n}", [2]),
+            ("fn f() {\n    ::std :: thread ::\n        spawn(move || 1);\n}", [3]),
+            ("thread::spawn::<_, _>(|| {});", [1]),
+            ("use std::thread::spawn;\nfn f() {\n    spawn(|| {});\n}", [3]),
+            ("use std::thread::spawn as go;\nlet child = go(|| 1);", [2]),
+            ("use std::thread::{scope, spawn as go};\nfn f() { go(|| {}); }", [2]),
+            ("use std::{thread::scope, thread::spawn as go};\nfn f() { go(|| {}); }", [2]),
+            ("use std::thread::*;\nfn f() { spawn(|| {}); }", [2]),
+            ("use std::thread as th;\nth::spawn(|| {});\nth::scope(|s| s.spawn(|| {}));", [2, 3]),
+            ("use std::thread as th;\nuse th::spawn;\nfn f() { spawn(|| {}); }", [3]),
+            (
+                "use std::thread as th;\nuse th::{spawn as go, scope};\nfn f() { go(|| {}); scope(|s| s.spawn(|| {})); }",
+                [3],
+            ),
+            ("use std::thread::spawn;\nfn f() { let start = spawn; start(|| {}); }", [2]),
+            ("use std::thread::spawn as go;\nfn f() { let _ = (go,); }", [2]),
+            ("fn f() { let start = std::thread::spawn; start(|| {}); }", [1]),
+            ("use std::thread::*;\nmod child { use super::spawn as launch; fn f() { launch(|| {}); } }", [2]),
+            ("use std::thread::*;\nmod child { use super::*; fn f() { spawn(|| {}); } }", [2]),
+            ("use std::thread::*;\nmod child { use super::scope as run; fn f() { run(|s| s.spawn(|| {})); } }", [2]),
+            ("fn f() -> std::thread::JoinHandle<()> { return ::std::thread::spawn(|| {}); }", [1]),
+            ("use std::thread::spawn as launch;\nfn f() { self::launch(|| {}); }", [2]),
+            ("use std::thread::spawn as launch;\nmod sub { use super::*; fn f() { launch(|| {}); } }", [2]),
+            ("use std::thread::spawn as launch;\nmod sub { fn f() { super::launch(|| {}); } }", [2]),
+            ("use std::thread as th;\nfn f() { self::th::spawn(|| {}); }", [2]),
+            ("use std::thread::scope as run;\nfn f() { self::run(|s| s.spawn(|| {})); }", [2]),
+            ("use std::thread;\nfn f() { self::thread::spawn(|| {}); }", [2]),
+            ("use std::thread;\nmod child { fn f() { let launch = super::thread::spawn; launch(|| {}); } }", [2]),
+            (
+                "use std::thread;\nmod child { mod thread { pub fn spawn() {} } fn f() { super::thread::spawn(|| {}); } }",
+                [2],
+            ),
+            ("use std::thread;\nfn f() { self::thread::scope(|s| s.spawn(|| {})); }", [2]),
+        ):
+            with self.subTest(source=source):
+                self.refuses(source, lines)
+        # another crate's `thread` module, another crate's `spawn`, sibling-module imports,
+        # shadowed `let` bindings, a definition, or a bare name that is not imported
+        for source in (
+            "tokio::thread::spawn(|| {});",
+            "crate::thread::spawn(|| {});",
+            "foo::std::thread::spawn(|| {});",
+            "use tokio::spawn;\nspawn(async {});",
+            "use std::thread::*;\nfn spawn() {}",
+            "fn f() { let start = spawn; start(|| {}); }",
+            "mod a { use std::thread::spawn; }\nmod b { fn spawn() {} fn f() { spawn(); } }",
+            "mod a { use std::thread::spawn; }\nfn f() { spawn(|| {}); }",
+            "use std::thread::spawn;\nfn f() { let spawn = 1; let _ = spawn; }",
+            "mod a { use std::thread as t; fn f() { use tokio as t; t::spawn(async {}); } }",
+            "use std::thread::spawn as launch;\nfn f() { fn launch() {} launch(); }",
+            "use std::thread::spawn as launch;\nmod sub { fn launch() {} fn f() { launch(); } }",
+            "mod thread { pub fn spawn() {} }\nfn f() { thread::spawn(); }",
+            "fn f() { use std::thread::spawn as launch; }\nfn g() { self::launch(); }",
+            "mod app {\n    mod thread { pub fn spawn() {} }\n    fn f() { thread::spawn(); }\n}",
+            "use std::thread;\nmod app {\n    mod thread { pub fn spawn() {} }\n    fn f() { self::thread::spawn(); }\n}",
+            "struct thread;\nimpl thread { fn spawn() {} }\nfn f() { thread::spawn(); }",
+        ):
+            with self.subTest(source=source):
+                self.refuses(source, [])
+
+    def test_a_scope_parameter_spawn_is_refused_inside_its_closure(self):
+        for source, lines in (
+            ("std::thread::scope(|s| {\n    s.spawn(|| {});\n});", [2]),
+            ("std::thread::scope(|workers| {\n    workers\n        .spawn(|| {});\n});", [3]),
+            ("thread::scope(move |s: &_| s.spawn::<_>(|| 1));", [1]),
+            ("std::thread::scope(move |s: &'scope Scope<'scope>| s.spawn(|| {}));", [1]),
+            (
+                "std::thread::scope(|workers| -> Result<u128, Failure> {\n    workers.spawn(move || 1);\n})",
+                [2],
+            ),
+            ("std::thread::scope(|s| { let wrap = |s: &Other| -> u8 { s.spawn(|| {}); 0 }; s.spawn(|| {}); });", [1]),
+            ("std::thread::scope(|s| s.spawn(|| {}));", [1]),
+            ("std::thread::scope(|s| -> () { s.spawn(|| {}) });", [1]),
+            ("use std::thread::{scope as run, Builder};\nrun(|s| s.spawn(|| {}));", [2]),
+            ("use std::thread::{scope, spawn};scope(|s| s.spawn(|| {}));spawn(|| {});", [1]),
+            ("std::thread::Scope::spawn(&scope, || {});", [1]),
+            (
+                "std::thread::scope(|s| {\n    std::thread::scope(|inner| inner.spawn(|| {}));\n    s.spawn(|| {});\n});",
+                [2, 3],
+            ),
+            # parentheses around closure, expression `else` branch, or inner shadowed closure
+            ("std::thread::scope((|s| s.spawn(|| {})));", [1]),
+            ("std::thread::scope((move |s| s.spawn(|| {})));", [1]),
+            ("fn f(b: bool) { std::thread::scope(|s| if b {} else { s.spawn(|| {}); }); }", [1]),
+            ("std::thread::scope((|s| if true {} else { s.spawn(|| {}); }));", [1]),
+            (
+                'std::thread::scope(|s| {\n    let s = { s.spawn(|| {}); Command::new("true") };\n    s.spawn();\n});',
+                [2],
+            ),
+            # a closure inside that binds the same name again is not the scope
+            ("std::thread::scope(|s| {\n    let other = |s: &Other| s.spawn(|| {});\n    s.spawn(|| {});\n});", [3]),
+        ):
+            with self.subTest(source=source):
+                self.refuses(source, lines)
+        # `spawn_scoped` answers the refusal; outside the closure, another scope's, a `let`/`for`
+        # shadowed binding's, or a process's `spawn` is not a std thread start
+        for source in (
+            "std::thread::scope(|s| s.spawn_scoped(|| {}));",
+            "std::thread::scope(|s| { let thread = Builder::new().spawn_scoped(s, || {}); });",
+            "std::thread::scope(|_| {});",
+            "std::thread::scope(run);",
+            "std::thread::scope(|s| {});\ns.spawn(|| {});",
+            'let scope = Command::new("true");\nscope.spawn()?;',
+            'let workers = Command::new("true");\nworkers.spawn()?;',
+            'std::thread::scope(|s| { let s = Command::new("true"); s.spawn()?; });',
+            'std::thread::scope(|s| { let mut s = Command::new("true"); s.spawn()?; });',
+            "std::thread::scope(|s| { for s in cmds { s.spawn()?; } });",
+            "std::thread::scope(|s| { if let Some(s) = opt { s.spawn()?; } });",
+            "std::thread::scope(|s| { fn helper(s: &Command) { s.spawn(); } });",
+            "rayon::scope(|s| s.spawn(|_, _| {}));",
+            "tokio::thread::scope(|s| s.spawn(async {}));",
+            "fn scope(s: &Scope) { s.spawn(|| {}); }",
+            "use std::thread::scope as run;\nfn f() { let run = fake; run(|s| s.spawn(|| {})); }",
+            "use std::thread::scope as run;\nfn f(run: &FakeScope) { run(|s| s.spawn(|| {})); }",
+            "fn f() { let scope = fake; scope(|s| s.spawn(|| {})); }",
+        ):
+            with self.subTest(source=source):
+                self.refuses(source, [])
+
+    def test_builder_process_and_task_starts_are_allowed(self):
+        for source in (
+            "std::thread::Builder::new().spawn(|| {})?;",
+            'std::thread::Builder::new().name("layerfs-x".into()).spawn_scoped(scope, || {})?;',
+            "let builder = std::thread::Builder::new();\nlet thread = builder.spawn(move || {})?;",
+            'Command::new("ls").spawn()?;',
+            'let mut command = Command::new("ls");\ncommand.spawn()?;',
+            "runtime.spawn(async {});",
+            "tokio::spawn(async {});",
+            "self.spawn(work);",
+            "executor.spawn(task);",
+        ):
+            with self.subTest(source=source):
+                self.refuses(source, [])
+
+    def test_comments_and_literals_hold_no_code(self):
+        for source in (
+            "// std::thread::spawn(|| {})\nfn f() {}",
+            "/* std::thread::spawn(|| {}) */ fn f() {}",
+            "/* a /* std::thread::spawn(|| {}) */ still a comment */ fn f() {}",
+            'fn f() { let text = "std::thread::spawn(|| {})"; }',
+            'fn f() { let text = r#"std::thread::spawn(|| {})"#; }',
+            'fn f() { let bytes = br#"thread::spawn("#; let raw = br##"s.spawn("##; }',
+            'fn f() { let text = cr#"thread::spawn("#; let bytes = b"thread::spawn("; }',
+            'fn f() { let text = c"thread::spawn("; }',
+            'fn f() { let text = r#################"std::thread::spawn(|| {});"#################; }',
+            'fn f() { let text = br#################"std::thread::spawn(|| {});"#################; }',
+            'fn f() { let text = cr#################"std::thread::spawn(|| {});"#################; }',
+        ):
+            with self.subTest(source=source):
+                self.refuses(source, [])
+        # what a literal or a comment shows neither hides nor adds a start
+        for source, lines in (
+            ('fn f() { let text = "a\\"} // spawn("; std::thread::spawn(|| {}); }', [1]),
+            ('fn f() {\n    let text = r#"{\n    }\n    "#;\n    std::thread::spawn(|| {});\n}', [5]),
+            ("fn f() { /* } */ std::thread::spawn(|| {}); // {\n}", [1]),
+            (
+                "fn f<'a>(x: &'a str) -> char {\n    let quote = '\\'';\n    let newline = b'\\\\';\n    std::thread::spawn(|| {});\n    quote\n}",
+                [4],
+            ),
+            ("fn f() { let r#type = '\\u{1F600}'; std::thread::spawn(|| {}); }", [1]),
+        ):
+            with self.subTest(source=source):
+                self.refuses(source, lines)
+
+    def test_test_only_items_keep_their_marker_finding_alone(self):
+        marker = "test-only attribute in product source"
+        for source, expected in (
+            # an external module ends at its `;`: the product code after it is still read
+            ("#[cfg(test)]\nmod foo;\nfn f() {\n    std::thread::spawn(|| {});\n}", [(1, marker), (4, BARE_SPAWN)]),
+            (
+                "#[cfg(test)]\nmod t {\n    fn a() { std::thread::spawn(|| {}); }\n}\nfn f() { std::thread::spawn(|| {}); }",
+                [(1, marker), (5, BARE_SPAWN)],
+            ),
+            (
+                "#[cfg(\n    test\n)]\n#[allow(dead_code)]\nmod t { std::thread::spawn(|| {}); }\nfn f() { std::thread::spawn(|| {}); }",
+                [(1, marker), (6, BARE_SPAWN)],
+            ),
+            ("#[test]\nfn case() { std::thread::spawn(|| {}); }", [(1, marker)]),
+            ("#[tokio::test]\nasync fn case() { std::thread::spawn(|| {}); }", [(1, marker)]),
+            ("#[cfg(test)]\nfn a<T: Send>() { std::thread::spawn(|| {}); }", [(1, marker)]),
+            ("#[cfg(all(test, unix))]\nfn a() { std::thread::spawn(|| {}); }", [(1, marker)]),
+            ("#![cfg(test)]\nfn f() { std::thread::spawn(|| {}); }", [(1, marker)]),
+            (
+                (
+                    "#![allow(dead_code)]\n#![cfg(test)]\nfn a() { std::thread::spawn(|| {}); }\n"
+                    "fn b() { std::thread::spawn(|| {}); }"
+                ),
+                [(2, marker)],
+            ),
+            (
+                (
+                    "mod t {\n    #![cfg(test)]\n    fn a() { std::thread::spawn(|| {}); }\n"
+                    "    fn b() { std::thread::spawn(|| {}); }\n}\nfn after() { std::thread::spawn(|| {}); }"
+                ),
+                [(2, marker), (6, BARE_SPAWN)],
+            ),
+            # an import of a test-only module is not in scope for the product code
+            (
+                "#[cfg(test)]\nmod t { use std::thread::spawn; fn a() { spawn(|| {}); } }\nfn f() { spawn(|| {}); }",
+                [(1, marker)],
+            ),
+            # a statement or an arm: the attribute ends at its `;` or `,`
+            (
+                "fn f() {\n    #[cfg(test)]\n    let x = std::thread::spawn(|| {});\n    std::thread::spawn(|| {});\n}",
+                [(2, marker), (4, BARE_SPAWN)],
+            ),
+            (
+                "fn f() {\n    let x = vec![\n        #[cfg(test)]\n        std::thread::spawn(|| {}),\n        std::thread::spawn(|| {}),\n    ];\n}",
+                [(3, marker), (5, BARE_SPAWN)],
+            ),
+            (
+                "fn f(x: u8) {\n    match x {\n        #[cfg(test)]\n        0 => std::thread::spawn(|| {}),\n        _ => std::thread::spawn(|| {}),\n    }\n}",
+                [(3, marker), (5, BARE_SPAWN)],
+            ),
+            # `any(test, …)` and `not(test)` stay reachable from a product build
+            (
+                '#[cfg(any(test, feature = "checks"))]\nmod m { fn a() { std::thread::spawn(|| {}); } }',
+                [(1, marker), (2, BARE_SPAWN)],
+            ),
+            ("#[cfg(not(test))]\nmod m { fn a() { std::thread::spawn(|| {}); } }", [(1, marker), (2, BARE_SPAWN)]),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(violations(Path("spawn.rs"), source), expected, source)
+
+    def test_only_production_rust_is_read(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            crate = root / "core" / "crates" / "store"
+            for name in (
+                "src/lib.rs",
+                "src/inner/spawn.rs",
+                "sql/schema.sql",
+                "tests/case.rs",
+                "examples/demo.rs",
+                "benches/save.rs",
+                "build.rs",
+            ):
+                path = crate / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("std::thread::spawn(|| {});\n")
+            scanned = {}
+            for path in production_files(root):
+                lines = [line for line, _ in violations(path, path.read_text())]
+                if lines:
+                    scanned[str(path.relative_to(root))] = lines
+            self.assertEqual(
+                scanned, {"core/crates/store/src/inner/spawn.rs": [1], "core/crates/store/src/lib.rs": [1]}
+            )
+            # the rule reads Rust alone
+            self.assertEqual(violations(crate / "sql/schema.sql", "std::thread::spawn(|| {});\n"), [])
 
 
 class LayerBoundaryTests(unittest.TestCase):
@@ -454,21 +1233,18 @@ class LayerBoundaryTests(unittest.TestCase):
                 if upward:
                     self.assertTrue(any("upward" in reason for _, reason in dependency_violations(source)))
 
-    # No Rust crate sits in the api layer (layerfs-api and layerfs-node are engine
-    # crates), so upward-edge checks use a stand-in api crate.
-    @mock.patch.dict(check_product_boundary.LAYER, {"layerfs-mcp": "api"})
     def test_dev_edges_reject_all_upward_dependencies(self):
         for table in ("dev-dependencies", "target.'cfg(unix)'.dev-dependencies"):
             for name, dependency, upward in (
                 ("layerfs-content", "layerfs-storage", False),
                 ("layerfs-content", "layerfs-project", True),
                 ("layerfs-content", "layerfs-api", True),
-                ("layerfs-project", "layerfs-workspace", False),
-                ("layerfs-daemon", "layerfs-api", False),
-                ("layerfs-daemon", "layerfs-mcp", True),
-                ("layerfs-workspace", "layerfs-mcp", True),
+                ("layerfs-project", "layerfs-vfs", False),
+                ("layerfs-daemon", "layerfs-api", True),
+                ("layerfs-vfs", "layerfs-cli", True),
+                ("layerfs-api", "layerfs-daemon", False),
                 ("layerfs-node", "layerfs-api", False),
-                ("layerfs-node", "layerfs-mcp", True),
+                ("layerfs-cli", "layerfs-api", False),
             ):
                 with self.subTest(table=table, name=name, dependency=dependency):
                     source = f'[package]\nname="{name}"\n[{table}]\nrenamed={{package="{dependency}"}}'
@@ -485,7 +1261,6 @@ class LayerBoundaryTests(unittest.TestCase):
             dependency_violations('[package]\nname="layerfs-persistence"\n[dev-dependencies]\nrusqlite="1"')
         )
 
-    @mock.patch.dict(check_product_boundary.LAYER, {"layerfs-mcp": "api"})
     def test_path_escape_rejects_all_upward_includes(self):
         with TemporaryDirectory() as directory:
             core = Path(directory) / "core"
@@ -495,18 +1270,22 @@ class LayerBoundaryTests(unittest.TestCase):
                     "layerfs-content",
                     "layerfs-storage",
                     "layerfs-daemon",
-                    "layerfs-mcp",
+                    "layerfs-api",
+                    "layerfs-store-service",
                 )
             }
-            content, storage, daemon, api = packages
+            content, storage, daemon, api, store_service = packages
             cases = (
                 (content / "tests/read.rs", storage / "tests/helper.rs", False),
                 (content / "tests/read.rs", api / "tests/helper.rs", True),
+                (api / "tests/mount_control.rs", daemon / "tests/support/host_install.rs", False),
                 (daemon / "tests/merge_report.rs", api / "tests/support/sdk.rs", True),
                 (daemon / "tests/concurrent_commits.rs", api / "tests/support/installed_store.rs", True),
                 (daemon / "tests/lane_merge.rs", api / "tests/support/sdk.rs", True),
                 (daemon / "tests/other.rs", api / "tests/support/sdk.rs", True),
                 (daemon / "tests/merge_report.rs", api / "tests/other.rs", True),
+                (daemon / "tests/lane_merge.rs", store_service / "tests/support/sdk.rs", False),
+                (api / "tests/remote_store.rs", store_service / "tests/support/sdk.rs", False),
             )
             for path, target, upward in cases:
                 source = f'#[path = "{os.path.relpath(target, path.parent)}"]\nmod helper;'
@@ -533,6 +1312,54 @@ class DurablePersistenceEdges(unittest.TestCase):
                 '[package]\nname="layerfs-persistence"\n[dependencies]\nlayerfs-storage={path="../layerfs-storage"}\nlayerfs-history={path="../layerfs-history"}\n'
             )
         )
+
+
+class FuserSourcePin(unittest.TestCase):
+    REV = "7393bca050fcbd0ed2a03f7e79bec0f8bd9755c4"
+    MANIFEST = "engine/crates/layerfs-fuse/Cargo.toml"
+
+    def check(self, spec, root=None, lock_source=None, config=None):
+        manifests = {
+            self.MANIFEST: {"target": {'cfg(target_os = "linux")': {"dependencies": {"fuser": spec}}}},
+            "Cargo.toml": root or {},
+        }
+        source = lock_source or f"git+{FUSER_GIT}?rev={self.REV}#{self.REV}"
+        return fuser_source_violations(manifests, {"package": [{"name": "fuser", "source": source}]}, config or {})
+
+    def test_pinned_fork_revision_passes(self):
+        self.assertFalse(self.check({"version": "=0.18.0", "git": FUSER_GIT, "rev": self.REV}))
+
+    def test_floating_local_registry_or_other_sources_are_refused(self):
+        for spec in [
+            "=0.18.0",
+            {"version": "=0.18.0"},
+            {"git": FUSER_GIT, "branch": "fuser-0.18.0"},
+            {"git": FUSER_GIT, "tag": "v0.18.0-layerfs.1"},
+            {"git": FUSER_GIT, "rev": self.REV[:12]},
+            {"git": "https://github.com/cberner/fuser.git", "rev": self.REV},
+            {"path": "../fuser", "git": FUSER_GIT, "rev": self.REV},
+        ]:
+            self.assertTrue(self.check(spec), spec)
+
+    def test_overrides_and_lock_drift_are_refused(self):
+        spec = {"git": FUSER_GIT, "rev": self.REV}
+        self.assertTrue(self.check(spec, root={"patch": {FUSER_GIT: {"fuser": {"path": "../fuser"}}}}))
+        self.assertTrue(self.check(spec, root={"patch": {"crates-io": {"alias": {"package": "fuser", "path": "x"}}}}))
+        self.assertTrue(self.check(spec, root={"replace": {"fuser:0.18.0": {"path": "../fuser"}}}))
+        self.assertTrue(self.check(spec, config={"paths": ["../fuser"]}))
+        self.assertTrue(self.check(spec, config={"source": {"fork": {"git": FUSER_GIT, "replace-with": "local"}}}))
+        self.assertTrue(self.check(spec, config={"patch": {FUSER_GIT: {"fuser": {"path": "../fuser"}}}}))
+        self.assertTrue(self.check(spec, lock_source=f"git+{FUSER_GIT}?branch=fuser-0.18.0#{self.REV}"))
+        self.assertTrue(self.check(spec, lock_source="registry+https://github.com/rust-lang/crates.io-index"))
+        other = {"dependencies": {"fuser": {"git": FUSER_GIT, "rev": "0" * 40}}}
+        self.assertTrue(self.check(spec, root=other))
+
+    def test_repository_pin_passes(self):
+        repository = Path(__file__).resolve().parents[1]
+        manifests = {name: tomllib.loads((repository / name).read_text()) for name in ("Cargo.toml", self.MANIFEST)}
+        lock = tomllib.loads((repository / "Cargo.lock").read_text())
+        config = tomllib.loads((repository / ".cargo/config.toml").read_text())
+        self.assertFalse(fuser_source_violations(manifests, lock, config))
 
 
 if __name__ == "__main__":

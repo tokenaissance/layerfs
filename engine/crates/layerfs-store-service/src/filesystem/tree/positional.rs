@@ -1,0 +1,826 @@
+//! Positional reads of one snapshot, with numeric paging and bounded
+//! streaming text windows.
+use super::{
+    super::{
+        cache::{self, Cached},
+        facts,
+        root::{answer, found, header, kind_name, size_in, Snap},
+        text::{grep, search, window},
+    },
+    visibility::Visibility,
+    walk,
+};
+use crate::lookup::{self as args, invalid, Answer, Arg};
+use layerfs_content::{
+    compare::{memo::Memo, EntryFacts},
+    filesystem::name::path::PathName,
+    filesystem::tree::{
+        attribute::{read_portable, AttributeReadWork},
+        directory::read::{list_after, DirectoryReadWork},
+        pages::DirectoryRoot,
+    },
+    merge::Rule,
+    object::inode_leaf::InodeKind,
+    AuthenticatedObjects,
+};
+use layerfs_protocol::sdk::{SdkRefusal, SdkValue};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const REPLY_BUDGET: usize = window::BYTES;
+/// What a read adds to a listing's answer after its page is built: the
+/// saved anchor (`at`, its Branch name escaped) and `removed_count`.
+const ANCHOR_BYTES: usize = 1024;
+
+/// The bytes a listing page's items and cursor may take: the reply budget
+/// less the answer's other fields (`skeleton`, its cursor empty) and the
+/// anchor, so the finished answer fits the budget.
+fn room(skeleton: Vec<(&'static str, SdkValue)>) -> usize {
+    let fixed = facts::value_bytes(&SdkValue::Map(
+        skeleton
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect(),
+    ));
+    REPLY_BUDGET.saturating_sub(fixed + ANCHOR_BYTES)
+}
+
+/// The bytes a `file.grep` page's items and cursor may take under the
+/// answer `header`: the cursor's fixed fields at their largest, its file and
+/// root charged with each item.
+pub fn grep_room(mut skeleton: Vec<(&'static str, SdkValue)>) -> usize {
+    skeleton.extend(paging_fields());
+    skeleton.push(("skipped", SdkValue::Int(i64::MAX)));
+    let cursor = SdkValue::map([
+        ("path", SdkValue::text("")),
+        ("skipped", SdkValue::Int(i64::MAX)),
+        ("offset", SdkValue::Int(i64::MAX)),
+        ("line", SdkValue::Int(i64::MAX)),
+        ("following", SdkValue::Int(i64::MAX)),
+        ("root", SdkValue::text("")),
+        ("proof", SdkValue::text("0".repeat(64))),
+    ]);
+    skeleton.push(("nextResume", cursor));
+    room(skeleton)
+}
+
+/// A listing's paging fields at their largest, for [`room`].
+fn paging_fields() -> [(&'static str, SdkValue); 3] {
+    [
+        ("items", SdkValue::List(Vec::new())),
+        ("hasMore", SdkValue::Bool(true)),
+        ("nextPagePos", SdkValue::Int(i64::MAX)),
+    ]
+}
+
+/// One window of the file at `path`: lines `start` through `end`, as far as
+/// the reply budget allows. With `binary`, a file that is not text answers
+/// `binary: true` and its `size` instead of being refused `Binary`.
+///
+/// `entry` is the call's one path lookup (#818 R3), made through a memo
+/// over `cached`; the file's own objects are read through the caches only.
+#[allow(clippy::too_many_arguments)]
+pub fn read(
+    cached: &Cached,
+    snap: &Snap,
+    path: &str,
+    entry: Option<EntryFacts>,
+    start: Arg<u64>,
+    end: Arg<u64>,
+    start_offset: Option<u64>,
+    binary: bool,
+) -> Answer {
+    let entry = found(snap, path, entry)?;
+    let (start, end) = (start?, end?);
+    if end < start {
+        return Err(invalid("endLine must be at least startLine"));
+    }
+    let (scan_offset, scan_line) = match start_offset {
+        Some(0) if start != 1 => return Err(invalid("startOffset 0 requires startLine 1")),
+        Some(offset) => (offset, start),
+        None => (0, 1),
+    };
+
+    let (mut content, mut next, mut clipped) = (String::new(), None, false);
+    // a line past the asked end is the next line, but the read is whole
+    let (mut last, mut last_end_offset, mut asked) = (None, None, false);
+    let scanned = window::lines_from(
+        cached,
+        &entry,
+        None,
+        scan_offset,
+        scan_line,
+        REPLY_BUDGET,
+        start,
+        |n, line| {
+            if n > end {
+                (next, asked) = (Some(n), true);
+                return Ok(false);
+            }
+            if !content.is_empty() && content.len() + line.text.len() > REPLY_BUDGET {
+                next = Some(n);
+                return Ok(false);
+            }
+            clipped |= line.truncated;
+            last = Some(n);
+            last_end_offset = Some(line.end_offset);
+            content.push_str(&line.text);
+            Ok(true)
+        },
+    );
+    match scanned {
+        Err(refusal) if binary && refusal.code == "Binary" => {
+            let mut fields = header(snap, path);
+            fields.extend([
+                ("binary", SdkValue::Bool(true)),
+                ("size", SdkValue::Int(size_in(cached, &entry)? as i64)),
+            ]);
+            return answer(fields);
+        }
+        other => other?,
+    }
+    let next_offset = next.and(last_end_offset);
+    // Return either aggregate text or per-line data, avoiding duplicate payload on the wire.
+    let mut fields = header(snap, path);
+    fields.extend([
+        ("text", SdkValue::text(content)),
+        ("startLine", SdkValue::Int(start as i64)),
+        (
+            "endLine",
+            last.map_or(SdkValue::Null, |n| SdkValue::Int(n as i64)),
+        ),
+        ("lineTruncated", SdkValue::Bool(clipped)),
+        (
+            "truncated",
+            SdkValue::Bool(clipped || (next.is_some() && !asked)),
+        ),
+        (
+            "nextLine",
+            next.map_or(SdkValue::Null, |n| SdkValue::Int(n as i64)),
+        ),
+        (
+            "nextOffset",
+            next_offset.map_or(SdkValue::Null, |o| SdkValue::Int(o as i64)),
+        ),
+        ("size", SdkValue::Int(size_in(cached, &entry)? as i64)),
+    ]);
+    answer(fields)
+}
+
+/// The type, inode, size, permission mode and modification time of the
+/// entry at `path`, the call's one lookup (#818 R3). An inline mode costs
+/// no object read.
+pub fn stat(cached: &Cached, snap: &Snap, path: &str, entry: Option<EntryFacts>) -> Answer {
+    let entry = found(snap, path, entry)?;
+    let metadata = read_portable(
+        cached,
+        entry.value.metadata_root,
+        entry.value.kind,
+        &mut AttributeReadWork::default(),
+    )
+    .map_err(args::content)?;
+    let mut fields = header(snap, path);
+    fields.extend([
+        ("type", SdkValue::text(kind_name(entry.value.kind))),
+        ("inode", SdkValue::Int(entry.serial as i64)),
+        ("size", SdkValue::Int(size_in(cached, &entry)? as i64)),
+        ("mode", SdkValue::Int(i64::from(metadata.mode))),
+        (
+            "modifiedMs",
+            SdkValue::Int(
+                metadata.mtime_seconds.saturating_mul(1000)
+                    + i64::from(metadata.mtime_nanoseconds / 1_000_000),
+            ),
+        ),
+        // The same time to the nanosecond, as saved: two times that differ
+        // below a millisecond still read apart (layerfs-project#280).
+        (
+            "modifiedNs",
+            SdkValue::Int(
+                metadata
+                    .mtime_seconds
+                    .saturating_mul(1_000_000_000)
+                    .saturating_add(i64::from(metadata.mtime_nanoseconds)),
+            ),
+        ),
+    ]);
+    answer(fields)
+}
+
+/// One page of the directory at `path`, the call's one lookup (#818 R3),
+/// `paging` (limit, offset) from the caller.
+///
+/// The call's shared listing reader supplies previously decoded pages to the
+/// directory and inode lookups.
+pub fn list(
+    pages: &dyn AuthenticatedObjects,
+    snap: &Snap,
+    path: &str,
+    entry: Option<EntryFacts>,
+    seen: &Visibility,
+    paging: Arg<(usize, u64)>,
+    mut after: Option<PathName>,
+) -> Answer {
+    let dir = found(snap, path, entry)?;
+    if dir.value.kind != InodeKind::Directory {
+        return Err(args::refuse(
+            "NotDirectory",
+            "expected a directory",
+            SdkValue::Null,
+        ));
+    }
+    let (limit, pos) = paging?;
+    let keyed = after.is_some();
+    let mut skeleton = header(snap, path);
+    skeleton.extend(paging_fields());
+    let room = room(skeleton);
+    let (mut skipped, mut items, mut spent, mut more) = (0u64, Vec::new(), 0, false);
+    'pages: loop {
+        let page = list_after(
+            pages,
+            DirectoryRoot(dir.value.content_root),
+            after.as_ref(),
+            64,
+            REPLY_BUDGET,
+            &mut DirectoryReadWork::default(),
+        )
+        .map_err(args::content)?;
+        let mut taken = Vec::new();
+        for (name, serial) in &page.entries {
+            if seen
+                .hidden(&layerfs_content::compare::tree::join(path, name))
+                .is_some()
+            {
+                continue;
+            }
+            if skipped < pos {
+                skipped += 1;
+                continue;
+            }
+            // Charged as answered, the type at its longest name, with the
+            // cursor (`nextAfterName`) it would end the page with.
+            let joined = layerfs_content::compare::tree::join(path, name);
+            let cost = facts::value_bytes(&SdkValue::map([
+                ("name", SdkValue::text(name.as_str())),
+                ("path", SdkValue::text(&joined)),
+                ("type", SdkValue::text("symlink")),
+                ("inode", SdkValue::Int(*serial as i64)),
+            ])) + 1;
+            let cursor = facts::value_bytes(&SdkValue::text(name.as_str()));
+            if !args::admit(
+                items.len() + taken.len(),
+                limit,
+                spent,
+                cost + cursor,
+                room,
+                || format!("entry {joined}"),
+            )? {
+                more = true;
+                break;
+            }
+            spent += cost;
+            taken.push((name, *serial));
+        }
+        // The page's entries are looked up together, one descent per level.
+        let serials: Vec<u64> = taken.iter().map(|(_, serial)| *serial).collect();
+        let values = snap.tree.values(pages, &serials).map_err(args::content)?;
+        for ((name, serial), value) in taken.into_iter().zip(values) {
+            let value = value.ok_or_else(|| args::failed("missing bound inode"))?;
+            items.push(SdkValue::map([
+                ("name", SdkValue::text(name.as_str())),
+                (
+                    "path",
+                    SdkValue::text(layerfs_content::compare::tree::join(path, name)),
+                ),
+                ("type", SdkValue::text(kind_name(value.kind))),
+                ("inode", SdkValue::Int(serial as i64)),
+            ]));
+        }
+        if more {
+            break 'pages;
+        }
+        match page.continuation {
+            Some(next) => after = Some(next),
+            None => break,
+        }
+    }
+    let next = args::next_page(pos, items.len(), more && !keyed);
+    let next_after_name = if more {
+        items
+            .last()
+            .and_then(|row| row.get_text("name"))
+            .map_or(SdkValue::Null, SdkValue::text)
+    } else {
+        SdkValue::Null
+    };
+    let mut fields = header(snap, path);
+    fields.extend([
+        ("items", SdkValue::List(items)),
+        ("hasMore", SdkValue::Bool(more)),
+        ("nextPagePos", next),
+        ("nextAfterName", next_after_name),
+    ]);
+    answer(fields)
+}
+
+/// Keyset resume state for `file.grep`, avoiding O(N^2) re-scanning of earlier
+/// files and earlier bytes within a file across pages.
+#[derive(Clone, Copy, Debug)]
+pub struct GrepResume<'a> {
+    pub root: Option<&'a str>,
+    pub path: &'a str,
+    pub skip: u64,
+    pub skipped: i64,
+    pub offset: Option<u64>,
+    pub line: Option<u64>,
+    pub following: usize,
+    pub done: bool,
+}
+
+struct InFileResume {
+    root: Option<String>,
+    path: String,
+    offset: u64,
+    line: u64,
+    following: usize,
+}
+
+/// One page of the lines under `path` that contain `pattern`, a nonempty
+/// literal the caller checked, in the files `filters` leave in; binary
+/// files are skipped and counted. The walk starts from `entry`, the call's
+/// one lookup (#818 R3), and reads through its `memo`.
+#[allow(clippy::too_many_arguments)]
+pub fn grep<'a>(
+    cached: &'a Cached,
+    memo: Memo<'a>,
+    snap: &'a Snap,
+    pattern: &str,
+    path: Option<&str>,
+    roots: BTreeMap<String, EntryFacts>,
+    seen: &Visibility,
+    filters: &search::Filters,
+    options: &grep::Options,
+    limit: usize,
+    pos: u64,
+    resume: Option<GrepResume<'_>>,
+) -> Answer {
+    let effective_pos = match resume {
+        Some(r) if r.done || r.offset.is_some() => 0,
+        Some(r) => r.skip,
+        None => pos,
+    };
+    let in_file_resume = resume.and_then(|r| {
+        if r.done {
+            return None;
+        }
+        let (offset, line) = (r.offset?, r.line?);
+        Some(InFileResume {
+            root: r.root.map(str::to_owned),
+            path: r.path.to_owned(),
+            offset,
+            line,
+            following: r.following,
+        })
+    });
+    let mut page = Page {
+        room: grep_room(header(snap, path.unwrap_or("/"))),
+        pattern,
+        limit,
+        pos: effective_pos,
+        items: Vec::new(),
+        found: 0,
+        spent: 0,
+        more: false,
+        refused: None,
+        skipped: resume.map_or(0, |r| r.skipped),
+        fold: filters.fold,
+        options,
+        in_file_resume,
+        active_root: String::new(),
+        active_file: String::new(),
+        active_file_seen: 0,
+        last_root: None,
+        last_file: None,
+        last_file_emitted: 0,
+        last_offset: None,
+        last_line: None,
+        last_following: 0,
+        last_file_done: false,
+        last_emitted_skipped: resume.map_or(0, |r| r.skipped),
+    };
+    let mut reuse = search::Reuse::default();
+    // The walk and the file scans share one call's read caches; files are
+    // scanned in walk order, a window of them at a time.
+    let mut window = Vec::new();
+    let excluded = |file: &str| filters.excluded(file);
+    // Wide windows where a demand costs a round trip (#818 R6).
+    let wide = cached.wide();
+    let files = if wide {
+        cache::WIDE_ROOTS
+    } else {
+        cache::ROOTS
+    };
+    let mut walked = BTreeSet::new();
+    let mut first_memo = Some(memo);
+    let mut pending_resume = resume;
+    for (root, entry) in roots {
+        if page.more {
+            break;
+        }
+        if walked.contains("/")
+            || root
+                .match_indices('/')
+                .skip(1)
+                .any(|(offset, _)| walked.contains(&root[..offset]))
+        {
+            continue;
+        }
+        let (after_path, inclusive) = match pending_resume {
+            Some(r) => {
+                if let Some(target_root) = r.root {
+                    if root.as_str() < target_root {
+                        walked.insert(root);
+                        continue;
+                    }
+                    if root.as_str() == target_root {
+                        pending_resume = None;
+                        (Some(r.path), !r.done)
+                    } else {
+                        pending_resume = None;
+                        (None, false)
+                    }
+                } else {
+                    pending_resume = None;
+                    (Some(r.path), !r.done)
+                }
+            }
+            None => (None, false),
+        };
+        page.active_root.clear();
+        page.active_root.push_str(&root);
+        walk::walk_excluding_after(
+            first_memo.take().unwrap_or_else(|| Memo::new(cached)),
+            snap,
+            &root,
+            entry,
+            None,
+            wide,
+            after_path,
+            inclusive,
+            excluded,
+            |file, entry| {
+                if entry.value.kind == InodeKind::RegularFile
+                    && seen.hidden(file).is_none()
+                    && filters.included(file)
+                {
+                    window.push((file.to_owned(), entry));
+                }
+                if window.len() == files {
+                    page.scan(cached, &mut reuse, &mut window, files)?;
+                }
+                Ok(!page.more)
+            },
+        )?;
+        if !page.more {
+            page.scan(cached, &mut reuse, &mut window, files)?;
+        }
+        walked.insert(root);
+    }
+    if let Some(refusal) = page.refused {
+        return Err(refusal);
+    }
+    let Page {
+        items,
+        more,
+        skipped,
+        last_root,
+        last_file,
+        last_file_emitted,
+        last_offset,
+        last_line,
+        last_following,
+        last_file_done,
+        last_emitted_skipped,
+        ..
+    } = page;
+    let next = args::next_page(pos, items.len(), more);
+    let next_resume = if more {
+        last_file.map(|file| {
+            let mut m = vec![
+                ("path".to_owned(), SdkValue::text(file)),
+                ("skipped".to_owned(), SdkValue::Int(last_emitted_skipped)),
+            ];
+            if last_file_done {
+                m.push(("done".to_owned(), SdkValue::Bool(true)));
+            } else if let (Some(offset), Some(line)) = (last_offset, last_line) {
+                m.push(("offset".to_owned(), SdkValue::Int(offset as i64)));
+                m.push(("line".to_owned(), SdkValue::Int(line as i64)));
+                if last_following > 0 {
+                    m.push(("following".to_owned(), SdkValue::Int(last_following as i64)));
+                }
+            } else {
+                m.push(("skip".to_owned(), SdkValue::Int(last_file_emitted as i64)));
+            }
+            if let Some(root) = last_root {
+                m.push(("root".to_owned(), SdkValue::text(root)));
+            }
+            SdkValue::Map(m)
+        })
+    } else {
+        None
+    };
+    let mut fields = header(snap, path.unwrap_or("/"));
+    fields.extend([
+        ("items", SdkValue::List(items)),
+        ("skipped", SdkValue::Int(skipped)),
+        ("hasMore", SdkValue::Bool(!matches!(next, SdkValue::Null))),
+        ("nextPagePos", next),
+        ("nextResume", next_resume.unwrap_or(SdkValue::Null)),
+    ]);
+    answer(fields)
+}
+
+/// One grep page's results so far.
+struct Page<'p> {
+    /// The bytes its items and cursor may take.
+    room: usize,
+    pattern: &'p str,
+    limit: usize,
+    pos: u64,
+    items: Vec<SdkValue>,
+    found: u64,
+    spent: usize,
+    more: bool,
+    /// Why the page stopped without an item: its first does not fit alone.
+    refused: Option<SdkRefusal>,
+    skipped: i64,
+    fold: bool,
+    options: &'p grep::Options,
+    in_file_resume: Option<InFileResume>,
+    active_root: String,
+    active_file: String,
+    active_file_seen: u64,
+    last_root: Option<String>,
+    last_file: Option<String>,
+    last_file_emitted: u64,
+    last_offset: Option<u64>,
+    last_line: Option<u64>,
+    last_following: usize,
+    last_file_done: bool,
+    last_emitted_skipped: i64,
+}
+
+impl Page<'_> {
+    /// Scans `window`'s files in order until the page is full, their roots
+    /// read together; contents already scanned in this call are not read.
+    fn scan(
+        &mut self,
+        cached: &Cached,
+        reuse: &mut search::Reuse,
+        window: &mut Vec<(String, EntryFacts)>,
+        files: usize,
+    ) -> Result<(), SdkRefusal> {
+        let mut ids: Vec<_> = window
+            .iter()
+            .map(|(_, entry)| entry.value.content_root)
+            .filter(|id| !reuse.kept(id))
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let mut views = cached.roots(&ids, files)?;
+        let (pattern, fold) = (self.pattern, self.fold);
+        for (file, entry) in window.drain(..) {
+            if self.more {
+                continue;
+            }
+            self.active_file.clear();
+            self.active_file.push_str(&file);
+            self.active_file_seen = 0;
+            let file_resume = self.in_file_resume.as_ref().and_then(|r| {
+                let root_ok = r
+                    .root
+                    .as_deref()
+                    .is_none_or(|root| root == self.active_root);
+                (root_ok && r.path == file).then_some((r.offset, r.line, r.following))
+            });
+            if file_resume.is_some() {
+                self.in_file_resume = None;
+            }
+            let view = views.remove(&entry.value.content_root);
+            let scan = if self.options.uses_literal_scan() {
+                if let Some((start_offset, start_line, _)) = file_resume {
+                    search::matches_from(
+                        cached,
+                        &entry,
+                        view,
+                        1024,
+                        pattern,
+                        fold,
+                        start_offset,
+                        start_line,
+                        |n, line| Ok(self.line(&file, n, line, 0)),
+                    )
+                } else {
+                    reuse.matches(cached, &entry, view, 1024, pattern, fold, |n, line| {
+                        Ok(self.line(&file, n, line, 0))
+                    })
+                }
+            } else {
+                let (start_offset, start_line, start_following) = file_resume.unwrap_or((0, 1, 0));
+                let mut count = 0;
+                let options = self.options;
+                let result = options.scan_from(
+                    cached,
+                    &entry,
+                    view,
+                    pattern,
+                    fold,
+                    start_offset,
+                    start_line,
+                    start_following,
+                    |n, line, following| {
+                        if options.summary() {
+                            count += 1;
+                            !options.files_only
+                        } else {
+                            self.line(&file, n, line, following)
+                        }
+                    },
+                );
+                if result.is_ok() && count > 0 {
+                    let mut item = vec![("path", SdkValue::text(&file))];
+                    if options.count {
+                        item.push(("count", SdkValue::Int(count)));
+                    }
+                    self.push(
+                        SdkValue::Map(
+                            item.into_iter()
+                                .map(|(key, value)| (key.to_owned(), value))
+                                .collect(),
+                        ),
+                        None,
+                    );
+                }
+                result
+            };
+            match scan {
+                Err(e) if e.code == "Binary" => self.skipped += 1,
+                other => other?,
+            }
+            if !self.more
+                && self.last_file.as_deref() == Some(file.as_str())
+                && self.last_root.as_deref() == Some(self.active_root.as_str())
+            {
+                self.last_file_done = true;
+                self.last_emitted_skipped = self.skipped;
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes one matching line; false when the page is full.
+    fn line(&mut self, file: &str, n: u64, line: window::Line, following: usize) -> bool {
+        let end_offset = line.end_offset;
+        let mut fields = vec![
+            ("path".to_owned(), SdkValue::text(file)),
+            ("line".to_owned(), SdkValue::Int(n as i64)),
+            ("text".to_owned(), SdkValue::text(line.text)),
+            ("lineTruncated".to_owned(), SdkValue::Bool(line.truncated)),
+        ];
+        if !line.matched {
+            fields.push(("context".to_owned(), SdkValue::Bool(true)));
+        }
+        self.push(SdkValue::Map(fields), Some((end_offset, n + 1, following)))
+    }
+
+    fn push(&mut self, item: SdkValue, resume_pos: Option<(u64, u64, usize)>) -> bool {
+        if self.found < self.pos {
+            self.found += 1;
+            self.active_file_seen += 1;
+            return true;
+        }
+        let cost = facts::value_bytes(&item) + 1;
+        let (file, root) = (&self.active_file, &self.active_root);
+        // The cursor this item would end the page with names its file and root.
+        let cursor = facts::value_bytes(&SdkValue::text(file.as_str()))
+            + facts::value_bytes(&SdkValue::text(root.as_str()));
+        match args::admit(
+            self.items.len(),
+            self.limit,
+            self.spent,
+            cost + cursor,
+            self.room,
+            || format!("match in {file}"),
+        ) {
+            Ok(true) => {}
+            Ok(false) => {
+                self.more = true;
+                return false;
+            }
+            Err(refusal) => {
+                (self.more, self.refused) = (true, Some(refusal));
+                return false;
+            }
+        }
+        self.spent += cost;
+        self.active_file_seen += 1;
+        self.last_root = Some(self.active_root.clone());
+        self.last_file = Some(self.active_file.clone());
+        self.last_file_emitted = self.active_file_seen;
+        self.last_emitted_skipped = self.skipped;
+        match resume_pos {
+            Some((offset, line, following)) => {
+                self.last_offset = Some(offset);
+                self.last_line = Some(line);
+                self.last_following = following;
+                self.last_file_done = false;
+            }
+            None => {
+                self.last_offset = None;
+                self.last_line = None;
+                self.last_following = 0;
+                self.last_file_done = true;
+            }
+        }
+        self.items.push(item);
+        true
+    }
+}
+
+/// One page of the paths under `path` that match the glob `pattern` and
+/// that `filters` do not leave out. The walk starts from `entry`, the
+/// call's one lookup (#818 R3), and reads through its `memo`.
+#[allow(clippy::too_many_arguments)]
+pub fn glob<'a>(
+    memo: Memo<'a>,
+    snap: &'a Snap,
+    pattern: &str,
+    path: &str,
+    entry: Option<EntryFacts>,
+    seen: &Visibility,
+    filters: &search::Filters,
+    limit: usize,
+    pos: u64,
+    after_path: Option<&str>,
+    wide: bool,
+) -> Answer {
+    let rule = Rule::glob(pattern);
+    let effective_pos = if after_path.is_some() { 0 } else { pos };
+    let mut skeleton = header(snap, path);
+    skeleton.extend(paging_fields());
+    let room = room(skeleton);
+    let (mut items, mut found, mut spent, mut more) = (Vec::new(), 0u64, 0, false);
+    let mut last_path: Option<String> = None;
+    // Only the folders the pattern's literal leading folders allow.
+    let top = super::super::root::found(snap, path, entry)?;
+    let within = walk::leading(pattern);
+    let excluded = |file: &str| filters.excluded(file);
+    walk::walk_excluding_after(
+        memo,
+        snap,
+        path,
+        top,
+        within,
+        wide,
+        after_path,
+        false,
+        excluded,
+        |file, _| {
+            if seen.hidden(file).is_some() {
+                return Ok(true);
+            }
+            if !rule.matches_path(file) {
+                return Ok(true);
+            }
+            if found < effective_pos {
+                found += 1;
+                return Ok(true);
+            }
+            // The path answers twice on a page it ends: as item and cursor.
+            let cost = facts::value_bytes(&SdkValue::text(file)) + 1;
+            if !args::admit(items.len(), limit, spent, 2 * cost, room, || {
+                format!("path {file}")
+            })? {
+                more = true;
+                return Ok(false);
+            }
+            spent += cost;
+            last_path = Some(file.to_owned());
+            items.push(SdkValue::text(file));
+            Ok(true)
+        },
+    )?;
+    let next = args::next_page(pos, items.len(), more);
+    let next_after = if more {
+        last_path.map(SdkValue::text).unwrap_or(SdkValue::Null)
+    } else {
+        SdkValue::Null
+    };
+    let mut fields = header(snap, path);
+    fields.extend([
+        ("items", SdkValue::List(items)),
+        ("hasMore", SdkValue::Bool(!matches!(next, SdkValue::Null))),
+        ("nextPagePos", next),
+        ("nextAfterPath", next_after),
+    ]);
+    answer(fields)
+}

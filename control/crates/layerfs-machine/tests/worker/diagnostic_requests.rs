@@ -1,0 +1,197 @@
+//! Allowlisted diagnostic streaming preserves deadlines and original uncertainty.
+use layerfs_home::reply::outcome::refused;
+use layerfs_machine::route::{
+    diagnostic_connect, read_frame, read_frame_within, write_frame, DiagnosticOperation, Endpoint,
+    Hello, MAX_HELLO, PROTOCOL,
+};
+use layerfs_protocol::sdk::SdkValue;
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::sync::{atomic::AtomicBool, mpsc};
+use std::time::{Duration, Instant};
+fn t(s: &str) -> SdkValue {
+    SdkValue::text(s)
+}
+fn server(
+    delay: Duration,
+    events: bool,
+    lost: bool,
+) -> (Endpoint, std::thread::JoinHandle<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let thread = std::thread::spawn(move || {
+        let until = Instant::now() + Duration::from_secs(2);
+        let mut socket = loop {
+            match listener.accept() {
+                Ok((socket, _)) => break socket,
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < until =>
+                {
+                    std::thread::sleep(Duration::from_millis(2))
+                }
+                Err(error) => panic!("bounded diagnostic fixture accept: {error}"),
+            }
+        };
+        socket.set_nonblocking(false).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        socket
+            .set_write_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let hello = read_frame_within(&mut socket, MAX_HELLO).unwrap().unwrap();
+        assert_eq!(hello.get_text("secret"), Some("k"));
+        write_frame(
+            &mut socket,
+            &Hello {
+                protocol: Some(PROTOCOL),
+                bundle: None,
+            }
+            .to_frame(),
+        )
+        .unwrap();
+        let request = read_frame(&mut socket).unwrap().unwrap();
+        let op = request.get_text("op").unwrap().to_owned();
+        std::thread::sleep(delay);
+        if lost {
+            return op;
+        }
+        if events {
+            let _ = write_frame(&mut socket, &SdkValue::map([("event", t("observation"))]));
+        }
+        let _ = write_frame(&mut socket, &SdkValue::map([("value", t("done"))]));
+        op
+    });
+    (
+        Endpoint {
+            address,
+            secret: "k".into(),
+        },
+        thread,
+    )
+}
+#[test]
+fn full_store_audit_can_outlive_hello_deadline_and_stream_bounded_observations() {
+    let (endpoint, server) = server(Duration::from_millis(100), true, false);
+    let worker = diagnostic_connect(&endpoint, Instant::now() + Duration::from_millis(70)).unwrap();
+    let mut events = Vec::new();
+    let result = worker
+        .diagnose_store(SdkValue::Null, None, &mut |event| {
+            events.push(event);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(result, t("done"));
+    assert_eq!(events, vec![t("observation")]);
+    assert_eq!(server.join().unwrap(), "store.diagnose");
+}
+#[test]
+fn finite_audit_deadline_and_lost_answer_preserve_unknown_without_resend() {
+    for lost in [false, true] {
+        let (endpoint, server) = server(Duration::from_millis(100), false, lost);
+        let worker =
+            diagnostic_connect(&endpoint, Instant::now() + Duration::from_secs(1)).unwrap();
+        let result = worker
+            .diagnose_store(
+                SdkValue::Null,
+                Some(Instant::now() + Duration::from_millis(40)),
+                &mut |_| Ok(()),
+            )
+            .unwrap_err();
+        assert_eq!(result.code, "Unknown");
+        assert_eq!(server.join().unwrap(), "store.diagnose");
+    }
+}
+#[test]
+fn sandbox_operation_is_allowlisted_and_event_refusal_is_not_swallowed() {
+    let (endpoint, server) = server(Duration::ZERO, true, false);
+    let worker = diagnostic_connect(&endpoint, Instant::now() + Duration::from_secs(1)).unwrap();
+    let result = worker
+        .diagnose(DiagnosticOperation::Sandbox, SdkValue::Null, &mut |_| {
+            Err(refused("Cancelled", "explicit cancellation"))
+        })
+        .unwrap_err();
+    assert_eq!(result.code, "Cancelled");
+    assert_eq!(server.join().unwrap(), "doctor.sandbox");
+}
+/// The request's send fails (the client's write half is shut down under it):
+/// the call answers `Unknown` at once. Its cancel watcher, which waits for the
+/// request to go out, is released instead of keeping the join waiting forever.
+#[test]
+fn verify_whose_request_send_fails_answers_without_waiting_on_its_watcher() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let (client_tx, client_rx) = mpsc::channel();
+    let (finished, wait_finished) = mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        let until = Instant::now() + Duration::from_secs(2);
+        let mut socket = loop {
+            match listener.accept() {
+                Ok((socket, _)) => break socket,
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < until =>
+                {
+                    std::thread::sleep(Duration::from_millis(2))
+                }
+                Err(error) => panic!("bounded diagnostic fixture accept: {error}"),
+            }
+        };
+        socket.set_nonblocking(false).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let hello = read_frame_within(&mut socket, MAX_HELLO).unwrap().unwrap();
+        assert_eq!(hello.get_text("secret"), Some("k"));
+        write_frame(
+            &mut socket,
+            &Hello {
+                protocol: Some(PROTOCOL),
+                bundle: None,
+            }
+            .to_frame(),
+        )
+        .unwrap();
+        client_tx.send(socket.peer_addr().unwrap()).unwrap();
+        // the connection stays open until the client answered
+        let _ = wait_finished.recv_timeout(Duration::from_secs(5));
+    });
+    let endpoint = Endpoint {
+        address,
+        secret: "k".into(),
+    };
+    let worker = diagnostic_connect(&endpoint, Instant::now() + Duration::from_secs(1)).unwrap();
+    let client = client_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    shut_down_writes(client, address);
+    let (answered, answer) = mpsc::channel();
+    std::thread::spawn(move || {
+        let cancelled = AtomicBool::new(false);
+        let _ = answered.send(worker.verify_store(SdkValue::Null, &cancelled, &mut |_| Ok(())));
+    });
+    let result = answer.recv_timeout(Duration::from_secs(5));
+    let _ = finished.send(());
+    server.join().unwrap();
+    let refusal = result
+        .expect("verify_store answers once its request send failed")
+        .unwrap_err();
+    assert_eq!(refusal.code, "Unknown", "{}", refusal.message);
+}
+
+/// Shuts down the write half of this process's socket from `local` to `peer`,
+/// found among the open descriptors; its peer address stays readable.
+fn shut_down_writes(local: SocketAddr, peer: SocketAddr) {
+    use std::mem::ManuallyDrop;
+    use std::os::fd::FromRawFd;
+    for fd in 0..4096 {
+        // SAFETY: only open descriptors are wrapped, and never closed here.
+        if unsafe { libc::fcntl(fd, libc::F_GETFD) } == -1 {
+            continue;
+        }
+        let socket = ManuallyDrop::new(unsafe { TcpStream::from_raw_fd(fd) });
+        if socket.local_addr().ok() == Some(local) && socket.peer_addr().ok() == Some(peer) {
+            socket.shutdown(Shutdown::Write).unwrap();
+            return;
+        }
+    }
+    panic!("no socket from {local} to {peer}");
+}

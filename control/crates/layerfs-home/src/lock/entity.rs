@@ -1,0 +1,184 @@
+//! Per-entity locks (#536 §8): `machine/<m>/start.lock`, `store/<s>/lock`
+//! and `sandbox/<name>/lock`, each an exclusive `flock` on a 0600 file in
+//! the entity's folder. The order is home, then start, then store, then
+//! sandbox, never the reverse. None is held across a worker call, a VM boot
+//! or a byte transfer, except the start lock across the start it guards:
+//! the `op` intent keeps other operations out meanwhile. A wait for a
+//! holder is bounded and is a readiness wait, not a retry.
+use crate::reply::outcome::{failed, refused, stopped};
+use layerfs_protocol::sdk::SdkRefusal;
+use std::fs::{File, OpenOptions};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+/// How long a Store or Sandbox lock waits for its holder.
+pub const WAIT: Duration = Duration::from_secs(120);
+const PAUSE: Duration = Duration::from_millis(5);
+
+/// A held entity lock; dropping it releases it.
+#[derive(Debug)]
+pub struct EntityLock(File);
+
+impl Drop for EntityLock {
+    fn drop(&mut self) {
+        crate::lock::flock::unlock(&self.0);
+    }
+}
+
+impl EntityLock {
+    /// Whether `path` still links the file this lock holds: a holder that
+    /// removed it, or its folder, has moved later takers to a new file.
+    pub fn is_current(&self, path: &Path) -> Result<bool, SdkRefusal> {
+        same_inode(&self.0, path)
+    }
+
+    /// Removes `path` while this lock is held, then releases it.
+    pub fn remove(self, path: &Path) -> Result<(), SdkRefusal> {
+        match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(failed(error)),
+        }
+    }
+}
+
+fn open_lock(path: &Path) -> Result<File, SdkRefusal> {
+    open_file(path).map_err(failed)
+}
+
+fn open_file(path: &Path) -> std::io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+}
+
+fn unavailable(wait: Duration, held: &str) -> SdkRefusal {
+    refused(
+        "Unavailable",
+        format!("{held} for {} s; nothing was changed", wait.as_secs()),
+    )
+}
+
+fn lock_until(
+    file: &File,
+    wait: Duration,
+    deadline: Instant,
+    held: &str,
+    stop: Option<&AtomicBool>,
+) -> Result<(), SdkRefusal> {
+    loop {
+        if stop.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+            return Err(stopped(None, false, None));
+        }
+        if crate::lock::flock::try_lock(file, true).map_err(failed)? {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(unavailable(wait, held));
+        }
+        std::thread::sleep(PAUSE);
+    }
+}
+
+fn same_inode(file: &File, path: &Path) -> Result<bool, SdkRefusal> {
+    use std::os::unix::fs::MetadataExt;
+    let opened = file.metadata().map_err(failed)?;
+    let linked = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(failed(error)),
+    };
+    Ok(opened.dev() == linked.dev() && opened.ino() == linked.ino())
+}
+
+/// Takes the lock file `path` (its folder must exist), waiting up to
+/// `wait`; past it the call is refused `Unavailable` with `held`, and
+/// nothing was changed.
+pub fn take(path: &Path, wait: Duration, held: &str) -> Result<EntityLock, SdkRefusal> {
+    take_stoppable(path, wait, held, None)
+}
+
+/// Like [`take`], stopping at once with `Stopped` if `stop` is requested while waiting.
+pub fn take_stoppable(
+    path: &Path,
+    wait: Duration,
+    held: &str,
+    stop: Option<&AtomicBool>,
+) -> Result<EntityLock, SdkRefusal> {
+    let file = open_lock(path)?;
+    lock_until(&file, wait, Instant::now() + wait, held, stop)?;
+    Ok(EntityLock(file))
+}
+
+/// Takes `path` like [`take`], verifying after locking that `path` still
+/// points to the locked inode so [`EntityLock::remove`] cannot race with waiters.
+pub fn take_current(path: &Path, wait: Duration, held: &str) -> Result<EntityLock, SdkRefusal> {
+    take_current_stoppable(path, wait, held, None)
+}
+
+/// Like [`take_current`], for a lock whose folder a holder may remove
+/// with it (a machine create that failed before it recorded the machine):
+/// the folder is made (0700) before each open, so a taker that finds it
+/// gone, or wakes holding the removed file, makes it again and takes the
+/// new file, all within `wait`. A readiness wait, not a retry.
+pub fn take_current_making(
+    path: &Path,
+    wait: Duration,
+    held: &str,
+) -> Result<EntityLock, SdkRefusal> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| refused("Failed", "a lock file needs a folder"))?;
+    let deadline = Instant::now() + wait;
+    loop {
+        crate::record::file::private_dir(dir)?;
+        let file = match open_file(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if Instant::now() >= deadline {
+                    return Err(unavailable(wait, held));
+                }
+                std::thread::sleep(PAUSE);
+                continue;
+            }
+            Err(error) => return Err(failed(error)),
+        };
+        lock_until(&file, wait, deadline, held, None)?;
+        if same_inode(&file, path)? {
+            return Ok(EntityLock(file));
+        }
+        crate::lock::flock::unlock(&file);
+        if Instant::now() >= deadline {
+            return Err(unavailable(wait, held));
+        }
+    }
+}
+
+/// Like [`take_current`], stopping at once with `Stopped` if `stop` is requested while waiting.
+pub fn take_current_stoppable(
+    path: &Path,
+    wait: Duration,
+    held: &str,
+    stop: Option<&AtomicBool>,
+) -> Result<EntityLock, SdkRefusal> {
+    let deadline = Instant::now() + wait;
+    for attempt in 0usize.. {
+        let file = open_lock(path)?;
+        lock_until(&file, wait, deadline, held, stop)?;
+        if same_inode(&file, path)? {
+            return Ok(EntityLock(file));
+        }
+        crate::lock::flock::unlock(&file);
+        if attempt > 0 && Instant::now() >= deadline {
+            return Err(unavailable(wait, held));
+        }
+    }
+    unreachable!()
+}
