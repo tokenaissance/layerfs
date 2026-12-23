@@ -58,7 +58,8 @@ pub struct Application {
     /// The build its Hello names ([`own_build`]).
     pub(crate) build: DaemonBuild,
     pub(crate) owner: Owner,
-    /// Fixed shared kernel workers, entered before control readiness.
+    /// Kernel serving, assembled before control readiness; the NFS route
+    /// has none.
     pub(super) kernel: Option<Arc<crate::workspace::KernelServing>>,
     /// NFS serving of the native route, when selected.
     pub(super) export: Option<Arc<crate::workspace::ExportServing>>,
@@ -71,6 +72,9 @@ pub struct Application {
     pub(crate) fences: Table<Vec<Option<(u64, transport::CloseHandle)>>>,
     /// What served control outcomes said about the Store session (D11).
     pub(crate) session: super::session::SessionFacts,
+    /// Commits answered and unmounts, after which the daemon process gives
+    /// freed heap memory back once quiet (layerfs-project#352).
+    pub(crate) quiet: Arc<super::trim::Quiet>,
 }
 
 impl Drop for Application {
@@ -255,6 +259,7 @@ impl Application {
                 kernel.as_ref(),
                 export.as_ref(),
                 l.serial_low_water,
+                &setup.overlay,
             )
         });
         let phase = if service.is_some() {
@@ -285,6 +290,7 @@ impl Application {
             changed: Condvar::new(),
             fences: Table::new((0..count).map(|_| None).collect()),
             session: super::session::SessionFacts::default(),
+            quiet: Arc::default(),
         }))
     }
     /// Copies actual startup facts. It never opens/refreshes a Store or claims FUSE Ready;

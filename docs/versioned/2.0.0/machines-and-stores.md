@@ -1,7 +1,7 @@
 # Machines, Stores and backups
 
-> **Status:** Release candidate for LayerFS 2.0.0 (GitHub pre-release
-> [`v2.0.0-rc.2`](https://github.com/Ephemeral-AI-Lab/layerfs/releases/tag/v2.0.0-rc.2), source-only).
+> **Status:** Released for LayerFS 2.0.0 (GitHub release
+> [`v2.0.0`](https://github.com/Ephemeral-AI-Lab/layerfs/releases/tag/v2.0.0), source-only).
 
 Part of the [2.0.0 manual](README.md). Sources: [the calls](calls.md), the
 control crates `layerfs-machine`, `layerfs-store`, `layerfs-bucket` and
@@ -345,10 +345,11 @@ its owner exits. Direct PostgreSQL calls continue while the host is stopped.
   it deploys before it sends anything. A worker of another protocol or
   bundle, or an older worker whose hello names no protocol, is refused
   `Unavailable` (`detail.worker` and `detail.expected` give both sides):
-  "`<m>` runs build `<old>`; `layerfs machine start <m>` with this CLI
-  replaces it (closes its Sandboxes)", `<old>` being the first 12
-  characters of the bundle hash its hello names (or its protocol), with
-  `fix: layerfs machine start <m>`. That start is the only call that
+  "`<m>` runs build `<old>`, this CLI build `<new>`; `layerfs machine
+  start <m>` with the CLI you mean to use replaces the worker and closes
+  `<m>`'s Sandboxes", `<old>` and `<new>` being the first 12 characters of
+  the bundle hash its hello names (or its protocol) and of the bundle beside
+  this CLI, with no `fix`. That start is the only call that
   replaces it; the worker build comes from the bundle beside this CLI. A
   worker run from no sealed bundle (a development build) is checked by
   protocol alone. [`layerfs machine doctor`](calls.md#the-doctors) reports a

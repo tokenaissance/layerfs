@@ -25,20 +25,37 @@ pub use crate::backend::sqlite::compact::{
 };
 pub use crate::gc::compact::{cap_delta_references, DELTA_BASE_REFERENCES_CAP};
 pub use crate::history::spill::{Space, BUDGET_BYTES, LEAST_BUDGET_BYTES};
+pub use crate::storage::pack_spill::{room as pack_spill_room, spilled_bytes as pack_spill_bytes};
 pub use crate::upgrade::chain::{
     check_chain as upgrade_check_chain, plan as upgrade_plan, run as upgrade_run,
     Step as UpgradeStep,
 };
 
+/// [`crate::MergeScratch::pack_spills`] with a process budget of
+/// `process_bytes` instead of `SPILL_PROCESS_BYTES` (#414).
+pub fn pack_spills_within(
+    scratch: &crate::MergeScratch,
+    process_bytes: usize,
+) -> Option<std::sync::Arc<dyn layerfs_storage::port::PackSpills>> {
+    scratch.pack_spills_within(process_bytes)
+}
+
+/// What a new pack spill file in `directory` names itself in its refusals
+/// (#414: "pack spill", not "merge spill").
+pub fn pack_spill_label(
+    directory: &std::path::Path,
+) -> Result<&'static str, layerfs_storage::port::PersistenceError> {
+    let folder = crate::storage::pack_spill::PackSpillFolder {
+        directory: directory.into(),
+        process_bytes: 0,
+    };
+    folder.file().map(|file| file.spill.what())
+}
+
 /// Last recorded failure from a Store's SQLite WAL checkpointer thread, if any.
 #[cfg(feature = "store-fault")]
 pub fn checkpointer_failure(handles: &crate::SqliteHandles) -> Option<String> {
-    handles
-        .storage
-        .session
-        .background
-        .as_ref()
-        .and_then(|checkpointer| checkpointer.last_failure())
+    handles.checkpoint_failure()
 }
 
 /// One shipped upgrade step's data: `(from, to, raw encodings, variants)`.
@@ -59,12 +76,12 @@ pub fn sqlite_decode_user_version(user_version: i64) -> Option<(i64, i64)> {
     crate::backend::sqlite::upgrade::format::decode(user_version)
 }
 
-/// For a schema-4 `user_version`: the last step's frozen target source and
+/// For a schema-5 `user_version`: the last step's frozen target source and
 /// the source this build's schema constants write.
 pub fn sqlite_target_and_current_source(user_version: i64) -> (String, String) {
     let selection = crate::backend::sqlite::upgrade::verify::selection(user_version);
     (
-        crate::backend::sqlite::upgrade::frozen::source_v4(user_version),
+        crate::backend::sqlite::upgrade::frozen::source_v5(user_version),
         crate::backend::sqlite::schema::source(selection),
     )
 }
@@ -81,6 +98,16 @@ pub fn sqlite_v3_source_and_rows(user_version: i64) -> (String, Vec<(String, Str
     (
         frozen::source_v3(user_version),
         frozen::rows_v3(user_version).expect("the frozen schema-3 scripts build"),
+    )
+}
+
+/// The frozen schema-4 source of a schema-4 `user_version` and the
+/// `(type, name, sql)` rows a fresh schema-4 Store of it has.
+pub fn sqlite_v4_source_and_rows(user_version: i64) -> (String, Vec<(String, String, String)>) {
+    use crate::backend::sqlite::upgrade::frozen;
+    (
+        frozen::source_v4(user_version),
+        frozen::rows_v4(user_version).expect("the frozen schema-4 scripts build"),
     )
 }
 
@@ -106,6 +133,13 @@ pub fn decode_hint_block(
 /// Store's barrier from other Stores' in a shared database.
 pub fn postgresql_barrier_key(schema: &str) -> (i32, i32) {
     crate::backend::postgresql::session::profile::barrier_key(schema)
+}
+
+/// The PostgreSQL inode value block read's text for the Store schema
+/// `schema` (`postgresql::metadata::values::values_sql`), so a test can
+/// explain its plans and run it against an oracle.
+pub fn postgresql_values_sql(schema: &str) -> String {
+    crate::backend::postgresql::metadata::values::values_sql(schema)
 }
 
 /// One pipelined flight on the session of `handles`
@@ -273,18 +307,28 @@ pub fn postgresql_upgrade_steps() -> (Vec<StepData>, i64) {
 /// frozen target source and the source this build's schema constants write.
 pub fn postgresql_target_and_current_source(acquisition: bool) -> (String, String) {
     (
-        crate::backend::postgresql::upgrade::frozen::source_v5(acquisition),
+        crate::backend::postgresql::upgrade::frozen::source_v8(acquisition),
         crate::backend::postgresql::schema::recorded_source(acquisition),
     )
 }
 
 /// The frozen PostgreSQL column definitions of a schema-3 Store and of one
-/// the chain 3 -> 4 -> 5 brought to the latest schema.
+/// the chain 3 -> 4 -> 5 -> 6 -> 7 -> 8 brought to the latest schema.
 pub fn postgresql_step_columns(acquisition: bool) -> (String, String) {
     use crate::backend::postgresql::upgrade::frozen;
     (
         frozen::columns_v3(acquisition),
-        frozen::columns_v5(acquisition, true),
+        frozen::columns_v8(acquisition, true),
+    )
+}
+
+/// The frozen schema-6 PostgreSQL source and the column definitions of a
+/// fresh schema-6 Store (the shape step 6 -> 7 recognizes as `"6"`).
+pub fn postgresql_v6_source_and_columns(acquisition: bool) -> (String, String) {
+    use crate::backend::postgresql::upgrade::frozen;
+    (
+        frozen::source_v6(acquisition),
+        frozen::columns_v6(acquisition, false),
     )
 }
 
@@ -295,6 +339,16 @@ pub fn postgresql_v4_source_and_columns(acquisition: bool) -> (String, String) {
     (
         frozen::source_v4(acquisition),
         frozen::columns_v4_of(acquisition, false),
+    )
+}
+
+/// The frozen schema-5 PostgreSQL source and the column definitions of a
+/// fresh schema-5 Store (the shape step 5 -> 6 recognizes as `"5"`).
+pub fn postgresql_v5_source_and_columns(acquisition: bool) -> (String, String) {
+    use crate::backend::postgresql::upgrade::frozen;
+    (
+        frozen::source_v5(acquisition),
+        frozen::columns_v5(acquisition, false),
     )
 }
 

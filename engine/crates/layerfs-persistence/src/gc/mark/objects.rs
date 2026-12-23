@@ -473,11 +473,7 @@ fn mark_recorded(
     let mut reached: Sorter<super::super::spill::records::Edge> = Sorter::new(
         &space,
         EDGE_SORT_BYTES,
-        if mechanics.locators_by_signed_prefix() {
-            super::super::spill::records::edges_by_signed_prefix
-        } else {
-            super::super::spill::records::edges_by_bytes
-        },
+        super::super::spill::records::edges_by_bytes,
     );
     let mut history = KeptHistory::default();
     history::each(tx, |node, root| {
@@ -809,7 +805,7 @@ impl Source for ClosureSource<'_> {
                 self.note_whole_body(pack_id, u64::try_from(body.len()).unwrap_or(u64::MAX));
                 Ok(PackAcquisition::Whole {
                     info: Some(info),
-                    body,
+                    body: Arc::new(body),
                 })
             }
             AcquiredPackRead::Units(row) => {

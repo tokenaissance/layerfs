@@ -88,6 +88,22 @@ fn overlaps_home(home: &Path, dest: &Path, parent: &Path) -> bool {
     false
 }
 
+/// A file or symlink export places one entry as `dest`: it must be absent
+/// (an empty folder is refused, as a rename would not put a file there).
+pub(super) fn check_entry_destination(dest: &Path) -> Result<()> {
+    match fs::symlink_metadata(dest) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(failed(e)),
+        Ok(_) => Err(refused(
+            "Exists",
+            format!(
+                "destination {} exists: exporting a file or symlink needs an absent destination",
+                dest.display()
+            ),
+        )),
+    }
+}
+
 /// Verifies that `dest` is either absent (with an existing real parent
 /// directory) or an existing empty real directory (not a symlink or file).
 pub(super) fn check_destination_state(dest: &Path, parent: &Path) -> Result<()> {
@@ -274,6 +290,20 @@ impl StagingGuard {
             .parent()
             .ok_or_else(|| refused("InvalidInput", "destination has no parent"))?;
         check_destination_state(dest, parent)?;
+        // macOS refuses (EACCES) to rename a folder its owner cannot write
+        // onto an existing empty folder, as a read-only root (an exported
+        // read-only project root or `path` folder) has by now: lend the
+        // owner write for the rename, then give the recorded mode back.
+        let mode = fs::symlink_metadata(&self.staging)
+            .map_err(failed)?
+            .permissions()
+            .mode()
+            & 0o7777;
+        let lend = mode & 0o200 == 0;
+        if lend {
+            fs::set_permissions(&self.staging, fs::Permissions::from_mode(mode | 0o200))
+                .map_err(failed)?;
+        }
         fs::rename(&self.staging, dest).map_err(|e| {
             let code = match e.raw_os_error() {
                 Some(libc::ENOTEMPTY | libc::EEXIST) => "NotEmpty",
@@ -283,6 +313,37 @@ impl StagingGuard {
             refused(code, format!("{}: {e}", dest.display()))
         })?;
         self.committed = true;
+        self.release_tracking();
+        if lend {
+            fs::set_permissions(dest, fs::Permissions::from_mode(mode)).map_err(|e| {
+                refused(
+                    "Failed",
+                    format!(
+                        "{} is in place but its mode was not restored: {e}",
+                        dest.display()
+                    ),
+                )
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Places the one entry staged as `name` (a file or symlink) as `dest`,
+    /// which must still be absent, then removes the emptied staging folder.
+    pub(super) fn publish_entry(mut self, name: &[u8], dest: &Path) -> Result<()> {
+        use std::os::unix::ffi::OsStrExt;
+        check_entry_destination(dest)?;
+        let entry = self.staging.join(OsStr::from_bytes(name));
+        fs::rename(&entry, dest).map_err(|e| {
+            let code = match e.raw_os_error() {
+                Some(libc::ENOTEMPTY | libc::EEXIST | libc::EISDIR) => "Exists",
+                Some(libc::ENOSPC) => "Capacity",
+                _ => "Failed",
+            };
+            refused(code, format!("{}: {e}", dest.display()))
+        })?;
+        self.committed = true;
+        let _ = staged::remove(&self.staging);
         self.release_tracking();
         Ok(())
     }

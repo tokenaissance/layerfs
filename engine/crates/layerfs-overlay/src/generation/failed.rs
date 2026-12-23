@@ -22,7 +22,7 @@ impl Overlay {
                 state.captured_revision = None;
                 Ok(())
             })?;
-            self.wake_orphan_sources(capture.generation.0)?;
+            self.wake_generation(capture.generation.0)?;
             self.enqueue(FOLD, 0, capture.generation.0)
         })
     }
@@ -142,13 +142,7 @@ impl Overlay {
             .find(|layer| layer.gen == item.target)
             .ok_or(OverlayError::Stale)?;
         let top = match layers.first().filter(|layer| layer.gen == state.active.0) {
-            Some(layer) => {
-                // Folding into a kept row writes it: it is counted now.
-                if self.unkeep(serial) {
-                    self.dirty_counts(1, 0)?;
-                }
-                *layer
-            }
+            Some(layer) => *layer,
             None => {
                 let (_, layer) = self.put_inode(&state, &lower)?;
                 self.dirty_counts(1, 0)?;

@@ -18,9 +18,10 @@ use layerfs_home::record::token::random;
 use layerfs_home::reply::outcome::shell_word;
 use layerfs_home::reply::outcome::{failed, with_next, Outcome};
 use layerfs_home::reply::values::required;
-use layerfs_protocol::daemon::{CommitControl, Reply};
+use layerfs_protocol::daemon::CommitControl;
 use layerfs_protocol::sdk::{SdkRefusal, SdkValue};
 use layerfs_sandbox::internal::workspace;
+use layerfs_sandbox::lifecycle::mount_intents::Bound;
 use layerfs_sandbox::lifecycle::registry::{sandbox, Mount};
 use layerfs_sandbox::lifecycle::serve::WORKSPACES;
 use layerfs_sandbox::record::{DaemonRecord, WorkspaceRecord};
@@ -77,8 +78,13 @@ fn placed(refusal: SdkRefusal) -> SdkRefusal {
 /// The daemon finds the Branch by its project's name on its own Store
 /// reader (#64): this process reads no Store, and a missing project or
 /// Branch is the daemon's `NoSuchProject` or `NoSuchBranch`. `writeback`
-/// asks the daemon for the kernel's writeback cache; its `Unsupported`
-/// refusal is the call's answer. `force` lets the placement end a daemon
+/// asks the daemon for the kernel's writeback cache, and `allow_other`
+/// (#1207) for a host mount other identities enter; its `Unsupported`
+/// refusal of either is the call's answer. An attach the daemon definitely
+/// refuses leaves the Workspace the call just bound never mounted: the call
+/// releases it with one discarding unmount and answers the refusal without
+/// it, unless that unmount fails or the attach's outcome is not known; the
+/// refusal then names the Workspace that stays bound (`mount_failure`). `force` lets the placement end a daemon
 /// that gave no answer in time (one-root §3.4a) or a host daemon of
 /// another build that serves Workspaces, closing them (§3.4). A refusal
 /// after the placement says a
@@ -90,7 +96,13 @@ pub fn mount(
     host: &Host,
     branch: Option<&str>,
     name: Option<&str>,
-    (writeback, force, workspaces, target): (bool, bool, Option<u32>, Option<&str>),
+    ((writeback, allow_other), force, workspaces, target): (
+        (bool, bool),
+        bool,
+        Option<u32>,
+        Option<&str>,
+    ),
+    caller: Option<&str>,
 ) -> Outcome {
     let branch = required(branch, "branch")?;
     let sandbox = match host.sandbox.as_deref() {
@@ -132,7 +144,7 @@ pub fn mount(
     // first: that daemon's Workspaces are closed as placement closes them
     // (one-root §3.4a), so the same name mounts again
     if let Some(name) = name.as_ref() {
-        reclaim_if_gone(host, &directory, |record| {
+        let _ = reclaim_if_gone(host, &directory, |record| {
             record.name() == Some(name.as_str())
         })?;
     }
@@ -191,26 +203,19 @@ pub fn mount(
         // incarnation or the Sandbox tombstone can prove the mount dead.
         let home = layerfs_store::data::project::record::discovery::home_of(Some(&host.home))?;
         let place = layerfs_sandbox::record::mount_place(&home, &directory, sandbox)?;
-        workspace(&mut control)
+        let mut api = workspace(&mut control)
             .placed(place)
             .with_writeback(writeback)
-            .at_target(target.map(str::to_owned))
-            .mount_named(
-                id,
-                (project, branch),
-                name.as_ref().map(WorkspaceName::as_str),
-            )
+            .with_allow_other(allow_other)
+            .at_target(target.map(str::to_owned));
+        api.mount_named(
+            id,
+            (project, branch),
+            name.as_ref().map(WorkspaceName::as_str),
+        )
+        .map_err(|failure| super::mount_failure::finish_mount_failure(&mut api, sandbox, failure))
     };
-    let mounted = mounted.map_err(|failure| match (&failure.bound, &failure.failure.cause) {
-        // the daemon's lookup refusal, nothing bound: the call's answer
-        (None, OperationCause::Unexpected(Reply::SdkRefused(refusal))) => placed(refusal.clone()),
-        // its refusal of a writeback attach (`Unsupported`), after which it
-        // released the bind unless that Workspace has changes
-        (Some(bound), OperationCause::Unexpected(Reply::SdkRefused(refusal))) => {
-            placed(still_bound(refusal.clone(), sandbox, bound))
-        }
-        _ => placed(refusal::mount_failure(failure)),
-    })?;
+    let mounted = mounted.map_err(placed)?;
     let mut value = values::mounted(&mounted, branch);
     if let SdkValue::Map(fields) = &mut value {
         fields.push(("sandbox".to_owned(), SdkValue::text(state.id.as_str())));
@@ -236,8 +241,14 @@ pub fn mount(
         fields.push(("name".to_owned(), SdkValue::opt_text(shown)));
     }
     let name = name.as_ref().map(WorkspaceName::as_str);
-    layerfs_sandbox::record::discovery::save_workspace(&state, &mounted, (project, branch), name)
-        .map_err(placed)?;
+    layerfs_sandbox::record::discovery::save_workspace(
+        &state,
+        &mounted,
+        (project, branch),
+        name,
+        caller,
+    )
+    .map_err(placed)?;
     lock(&state.mounts)?.insert(
         mounted.ready.directory.clone(),
         Mount {
@@ -248,57 +259,35 @@ pub fn mount(
     Ok(value)
 }
 
-/// A refused writeback attach whose bind the daemon kept (`released:
-/// false`: the Workspace has changes): the refusal says so, names the
-/// Workspace (`next.workspace`, its id) and how to end it. It is bound but
-/// not mounted and not recorded, so no Workspace handle names it; only a
-/// forced `sandbox remove` ends it, discarding its changes with the rest
-/// of the Sandbox.
-pub fn still_bound(
-    refusal: SdkRefusal,
-    sandbox: &str,
-    bound: &layerfs_sandbox::BoundWorkspace,
-) -> SdkRefusal {
-    if refusal.detail.get("released") != Some(&SdkValue::Bool(false)) {
-        return refusal;
-    }
-    let id = layerfs_protocol::sdk::hex(&bound.token.workspace.to_bytes());
-    let mut refusal = with_next(refusal, "workspace", SdkValue::text(&id));
-    refusal.message.push_str(&format!(
-        "; Workspace {id} stays bound in Sandbox {sandbox} with changes, not mounted: no Workspace handle names it, and `layerfs sandbox remove {sandbox} --force` ends it, discarding its changes and every other Workspace of that Sandbox"
-    ));
-    layerfs_home::reply::outcome::with_fix(
-        refusal,
-        format!("layerfs sandbox remove {} --force", shell_word(sandbox)),
-    )
-}
+pub use super::mount_failure::still_bound;
 
 /// One-root §3.4a: when the recorded daemon of the Store of the Workspace
 /// record `matches` picks is definitively gone (its endpoint refuses, or
 /// another daemon answers there), its Workspaces are closed now, as
 /// placement closes them (`serve::reclaim_daemon`: their mounts detached,
-/// records removed, overlays discarded): `true` when it did. A daemon that
-/// answers, or gives no answer in time (busy), is left as it is. Under the
-/// Sandbox folder's guard, which the caller holds.
+/// records removed, overlays discarded), returning the reclaimed Store and any
+/// handed mount intents when it did. A daemon that answers, or gives no answer
+/// in time (busy), is left as it is. Under the Sandbox folder's guard, which
+/// the caller holds.
 fn reclaim_if_gone(
     host: &Host,
     directory: &std::path::Path,
     matches: impl Fn(&WorkspaceRecord) -> bool,
-) -> Result<bool, SdkRefusal> {
+) -> Result<Option<(String, Vec<Bound>)>, SdkRefusal> {
     use layerfs_sandbox::route::daemon::channel::pool::{Heard, ANSWER_WAIT};
     let records = layerfs_sandbox::record::discovery::workspaces(directory)?;
     let store = (records.iter())
         .find(|(_, record)| matches(record))
         .and_then(|(_, record)| record.store().map(str::to_owned));
     let Some(store) = store else {
-        return Ok(false);
+        return Ok(None);
     };
     match layerfs_sandbox::record::discovery::answer(directory, &store, ANSWER_WAIT)? {
         Some(Heard::Gone(_)) => {
-            layerfs_sandbox::lifecycle::serve::reclaim_daemon(host, &store)?;
-            Ok(true)
+            let handed = layerfs_sandbox::lifecycle::serve::reclaim_daemon_handed(host, &store)?;
+            Ok(Some((store, handed)))
         }
-        _ => Ok(false),
+        _ => Ok(None),
     }
 }
 
@@ -349,6 +338,9 @@ pub fn by_name(host: &Host, path: Option<&str>) -> Result<Option<String>, SdkRef
         ));
     };
     let path = required(record.path(), "path")?.to_owned();
+    if let Some(id) = record.id() {
+        layerfs_home::log::calls::note_workspace_id(id);
+    }
     Ok(Some(path))
 }
 
@@ -459,13 +451,13 @@ fn changes_of(
     fields
 }
 
-/// `workspace.commit(ws, { message?, force?, expected?, author? })` of the
-/// Workspace at `path`, the Branch's head read in this process for
+/// `workspace.commit(ws, { message?, force?, expected?, caller?, detail? })`
+/// of the Workspace at `path`, the Branch's head read in this process for
 /// `expected`.
 pub fn commit(
     host: &Host,
     path: Option<&str>,
-    commit: (bool, Option<&str>, Option<&str>),
+    commit: (bool, Option<&str>, Option<&str>, bool),
 ) -> Outcome {
     let open = host.open_args();
     let mut resolve = |text: &str| {
@@ -572,11 +564,12 @@ fn expected_id(text: &str, resolve: &mut Resolve<'_>) -> Result<String, SdkRefus
 /// Commit it was forked at (RC-A F2). The expected head also travels with
 /// the Commit: the daemon merges only with it, and the publication checks it
 /// again inside its own transaction, so a head that moves after this read is
-/// refused `HeadMoved` with nothing published, forced or not.
+/// refused `HeadMoved` with nothing published, forced or not. With `detail`
+/// the Commit is traced, and its answer holds [`timings`](super::timings).
 pub fn commit_with(
     host: &Host,
     path: Option<&str>,
-    (force, expected, author): (bool, Option<&str>, Option<&str>),
+    (force, expected, caller, detail): (bool, Option<&str>, Option<&str>, bool),
     (head_of, resolve): (&mut BranchHead<'_>, &mut Resolve<'_>),
 ) -> Outcome {
     let state = sandbox(host)?;
@@ -628,19 +621,27 @@ pub fn commit_with(
                 })
         })
         .transpose()?;
-    let reply = workspace(&mut control)
-        .commit_with(CommitControl {
-            token,
-            force,
-            message: host.message.text().map(str::to_owned),
-            author: author.map(str::to_owned),
-            expected,
-        })
-        .map_err(|failure| match moved_from_expected(expected, &failure) {
-            Some(refusal) => refusal,
-            None => refusal::failure(failure),
-        })?;
-    let value = values::commit(&reply)?;
+    let request = CommitControl {
+        token,
+        force,
+        message: host.message.text().map(str::to_owned),
+        caller: caller.map(str::to_owned),
+        expected,
+    };
+    let mut workspace = workspace(&mut control);
+    let (reply, telemetry) = match detail {
+        true => workspace.commit_traced(request, layerfs_home::record::token::random()?),
+        false => workspace.commit_with(request).map(|reply| (reply, None)),
+    }
+    .map_err(|failure| match moved_from_expected(expected, &failure) {
+        Some(refusal) => refusal,
+        None => refusal::failure(failure),
+    })?;
+    let mut value = values::commit(&reply)?;
+    if let Some(telemetry) = telemetry {
+        let timings = super::timings::timings(&telemetry);
+        value = layerfs_home::disk::with_field(value, "timings", timings);
+    }
     // the Layer the Branch was forked at, from the mount this process
     // holds (no read): an unchanged fresh fork's head (call surface 2.0)
     let layer = lock(&state.mounts)?.get(path).map(|mount| {
@@ -679,8 +680,10 @@ pub fn unmount(host: &Host, path: Option<&str>, discard: bool, force: bool) -> O
     let directory = layerfs_sandbox::record::discovery::sandbox_dir(host).ok();
     if let Some(directory) = directory.filter(|directory| directory.is_dir()) {
         let _guard = layerfs_store::data::project::record::discovery::guard(&directory)?;
-        if reclaim_if_gone(host, &directory, |record| record.path() == Some(path))? {
-            return values::unmounted(&Unmounted::Closed);
+        if let Some((store, handed)) =
+            reclaim_if_gone(host, &directory, |record| record.path() == Some(path))?
+        {
+            return values::unmounted_reclaimed(&store, &handed);
         }
     }
     let state = match sandbox(host) {
@@ -909,8 +912,10 @@ fn dirty(
 /// [`layerfs_home::reply::values::SHOWN`] entries of the overlay read `read`, each `{ path, change,
 /// type }`, `type` left out for a file), `changes_count` only beside a cut
 /// list (RC-A F3), and `pending_merge`. With no read, the daemon's own
-/// paths stand, each as `{ path }`.
-pub fn dirty_fields(refusal: SdkRefusal, read: Option<&SdkValue>) -> SdkRefusal {
+/// paths stand, each as `{ path }`. The message counts the same changes
+/// the fields list, "or more" when the list is cut: the daemon's own
+/// paths stop at 256, so their number is no count.
+pub fn dirty_fields(mut refusal: SdkRefusal, read: Option<&SdkValue>) -> SdkRefusal {
     let (entries, partial) = match read.and_then(|found| found.get("entries")) {
         Some(SdkValue::List(entries)) => (
             entries.iter().map(status_entry).collect(),
@@ -927,6 +932,11 @@ pub fn dirty_fields(refusal: SdkRefusal, read: Option<&SdkValue>) -> SdkRefusal 
         },
     };
     let pending = refusal.detail.get_bool("pendingMerge");
+    let more = if partial { " or more" } else { "" };
+    refusal.message = format!(
+        "{}{more} uncommitted change(s); unmount with discard to drop them",
+        entries.len()
+    );
     let (shown, count) = layerfs_home::reply::values::shown(entries, 0, partial);
     let mut refusal = with_next(refusal, "changes", shown);
     if count != SdkValue::Null {

@@ -25,7 +25,7 @@ assignment. Earlier wording of these guides is in the
 | No AI tool or bot is credited as a commit author or co-author | [§4](#4-code-build-and-docs) |
 | A warm cache never credits a measured phase; one sample per case | [Measurements](#measurements) |
 | Retired stays retired: the v0.1.6 reference, `layerfs-server`, standalone UI pages, removed platforms; fs-bench-pro is frozen | [Retired and frozen](#retired-and-frozen) |
-| Developing inside LayerFS: keep every task Branch as the record; no `branch remove`, no `store compact` unless the owner asks | [Read first](#read-first) |
+| Developing inside LayerFS: keep every Branch as the record, plumbing included; no `branch remove`, no `store compact` unless the owner asks | [Read first](#read-first) |
 
 ## Layers
 
@@ -45,8 +45,8 @@ assignment. Earlier wording of these guides is in the
   not establish a built replacement.
 - **Two workstreams, one set of layers.** Cluster one is the core algorithms
   (Content, Storage, History, Telemetry) with engine Persistence and Project
-  Init: start with the [cluster-one handbook](docs/general/cluster_one_handbook.md)
-  and the [CAS/CDC/delta handbook](docs/general/cas_cdc_deltaencoding_handbook.md).
+  Init: start with the [cluster-one handbook](docs/develop/cluster_one_handbook.md)
+  and the [CAS/CDC/delta handbook](docs/develop/cas_cdc_deltaencoding_handbook.md).
   Cluster two is engine Workspace, FUSE, daemon and Sandbox with API execution
   and Commit integration: start with the
   [architecture guide](docs/architecture/README.md) and its
@@ -265,24 +265,26 @@ workers in [Workers and reach](docs/architecture/control/machines/workers-and-re
 | --- | --- |
 | Any implementation | the two cluster-one handbooks and the [architecture guide](docs/architecture/README.md): the layer page and every topic the change touches |
 | Cluster two | also [Workspace](docs/architecture/engine/workspace/README.md), [Overlay](docs/architecture/engine/overlay/README.md), [Commit](docs/architecture/engine/commit/README.md), [Kernel routes](docs/architecture/engine/kernel-routes/README.md), [Daemon](docs/architecture/engine/daemon/README.md), [Bridge](docs/architecture/engine/bridge/README.md) |
-| Documentation or a release | [documentation policy](docs/general/documentation-policy.md), [release policy](docs/general/release-policy.md) |
+| Documentation or a release | [documentation policy](docs/policy/documentation-policy.md), [release policy](docs/policy/release-policy.md) |
 | A pull request or issue | [code review and triage policy](docs/policy/code-review.md) |
 | Code that reads or writes the Store (Commit, Init, file and history calls) | the architecture page it touches, and every lesson in [docs/lesson/store-access/](docs/lesson/store-access/) |
 | Running tests outside CI (PostgreSQL-backed binaries or a full pass) | every lesson in [docs/lesson/testing/](docs/lesson/testing/) |
 | Reviewing, triaging or measuring a performance issue | the [lesson index](docs/lesson/README.md)'s symptom table, then every lesson in [docs/lesson/store-access/](docs/lesson/store-access/) and [docs/lesson/measurement/](docs/lesson/measurement/) |
-| A measurement | [measurement workflow](docs/general/agent-measurement-policy.md), [benchmark rules](docs/general/benchmark_rules.md), [report template](docs/general/benchmark_agent_report.md), the owning harness contract, and every lesson in [docs/lesson/measurement/](docs/lesson/measurement/) |
-| Developing inside LayerFS (a task Branch, builds in a Sandbox, a host mount) instead of a git worktree | the [recursive development skill](docs/recursive_development/SKILL.md), then [rust.md](docs/recursive_development/references/postgresql/rust.md) and [workflow.md](docs/recursive_development/references/postgresql/workflow.md); [multi-repo.md](docs/recursive_development/references/postgresql/multi-repo.md) when dsh-layerfs changes too |
+| A measurement | [measurement workflow](docs/policy/agent-measurement-policy.md), [benchmark rules](docs/policy/benchmark_rules.md), [report template](docs/policy/benchmark_agent_report.md), the owning harness contract, and every lesson in [docs/lesson/measurement/](docs/lesson/measurement/) |
+| Developing LayerFS: a task Branch, builds in a Sandbox, a host mount (LayerFS Branches replace git worktrees) | the [develop-in-layerfs skill](skills/develop-in-layerfs/SKILL.md), then its [Rust example](skills/develop-in-layerfs/examples/rust-layerfs.md) and [work](skills/develop-in-layerfs/references/work.md); [multi-agent](skills/develop-in-layerfs/examples/multi-agent.md) when several agents change it |
 
 **Keep task Branches as the record** (owner, 2026-12-06). When developing
 inside LayerFS, do not remove finished task, probe, measurement or build
 Branches and do not run `store compact`, unless the owner asks. Clean up
 what is not a record: unmount Workspaces (`--discard` for throwaway build
 output), and remove your own containers, volumes and other scratch
-resources. A removed Branch is only soft-removed until the next
-compaction: fork a new Branch from its head Commit to bring it back (the
-old name stays taken until compaction). The plumbing Branches that the
-skill's sync and publish steps remove (`sync-`, `-pub`, `push-`, `pr-`) are
-not records.
+resources. Keep every Branch, plumbing included (`sync-`, `-pub`, `push-`, `pr-`,
+`check-`, probes): Branches are the record for later audit and analysis, and
+keeping one costs no space (a removed one stays in the Store until
+compaction anyway). A new step takes a fresh name. A removed Branch is only
+soft-removed until the next compaction, but no call brings it back: `branch
+fork --at` takes only a Commit in a live Branch's history, and the old name
+stays taken. Restoring one is the owner's, in the Store's database.
 
 Lessons are short rules learned in merged work or measured findings; the
 [lesson index](docs/lesson/README.md) lists them by category and by symptom.
@@ -313,7 +315,7 @@ before handing off. Verify the parent's GitHub state after closing it.
 
 ## Measurements
 
-The [measurement workflow](docs/general/agent-measurement-policy.md) owns these
+The [measurement workflow](docs/policy/agent-measurement-policy.md) owns these
 rules under the same numbers; moving them out of this file does not weaken
 them. In short:
 
@@ -325,7 +327,7 @@ them. In short:
    writable copy, not a cold claim. Never reuse a mutated sample.
 3. **Run once, pinned and bounded.** One sample per case and arm; fresh
    append-only outputs, keeping failed, ineligible and unrun selections; pinned
-   identities; worktree-local locks and targets; a complete performance
+   identities; a lock and target private to the run; a complete performance
    command within 15 s (declared exceptions up to 25 s, independent proofs
    under 10 s), with no timeout, workload or cache change to turn a miss into
    PASS. One construction producer per Commit, capture or snapshot (Namespace
@@ -353,11 +355,14 @@ The workflow's §5 keeps the cache-credit failure these rules came from.
   thread finishing without panicking). The §3 budgets stay stricter.
 - **Scope each loop's tests to the change.** After a fix, run what the diff
   can reach; run the full covering checks once, at final identity. How to
-  select and group them: [test speed-ups](docs/general/test-speed.md).
+  select and group them: [test speed-ups](docs/develop/test-speed.md).
 - **There is no CI** (owner: off since 2026-10-23, on every branch since
   2026-12-02; the GitHub Actions workflows were removed on 2026-12-05).
-  Nothing runs on a push, a pull request or a schedule, and nothing gates a
-  merge. Verify the changed scope with the
+  Nothing builds or tests on a push, a pull request or a schedule, and
+  nothing gates a merge. The one workflow, `triage` (owner, 2026-12-12),
+  reads issue and pull request bodies and labels and labels and comments
+  ([intake](docs/policy/code-review.md#issue-intake-and-planning)); it never
+  runs contributed code. Verify the changed scope with the
   [product checks](engine/AGENTS.md#checks-and-completion) and report checks
   and gaps. [tools/ci_tests.py](tools/ci_tests.py) remains a local
   test-selection helper and
@@ -411,8 +416,7 @@ The workflow's §5 keeps the cache-credit failure these rules came from.
   commits in `origin/main..HEAD` (or the range or message file given after
   it); run it before every push and treat any finding as a blocker.
 - **Local tools are optional.** The
-  [parallel worktree launcher](docs/general/parallel-worktrees.md) and
-  [cleanup script](docs/general/cleanup.md) are local tools; disk thresholds,
+  [cleanup script](docs/develop/cleanup.md) is a local tool; disk thresholds,
   check cadence and cleanup authorization belong in the user's own agent
   instructions, not here.
 

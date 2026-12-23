@@ -37,7 +37,7 @@ When [Overlay](README.md) state can be released and how it is reclaimed: generat
 | --- | --- | --- |
 | Capture | `capture()`: active g becomes captured, active g+1; dirty counts 0; copies no rows | [`capture.rs`](../../../../engine/crates/layerfs-overlay/src/generation/capture.rs) |
 | Known success | `install(capture, root)`: `installed = g`, `base_root = root`, queue `RETIRE g` | same |
-| Known success, merged root | `install_merged(capture, root, changed)`: as `install`, and in the same transaction deletes the active row `keep_live_row` carried for each serial in `changed` (it would let bytes fall through to the merge's different ones). The caller refuses the install while any other active row overlaps `changed`, and holds mutations from that check to the install ([Commit](../commit/README.md#what-it-does)) | same |
+| Known success, merged root | The same `install(capture, root)`. The caller refuses the install while any active row overlaps what the merge changed, and holds mutations from that check to the install ([Commit](../commit/README.md#what-it-does)) | same |
 | Definite failure | `resolve_failed_capture`: `consolidating = g`, queue `FOLD g` | [`failed.rs`](../../../../engine/crates/layerfs-overlay/src/generation/failed.rs) |
 
 The frontier rule lives in the Workspace lock, not the engine: while a
@@ -90,7 +90,7 @@ last reference goes   finish_release: up to one step's page inline,
 | --- | --- |
 | An orphan reads at most three layers: its own domain plus at most two retained lower layers, over its own base root | [`orphan.rs`](../../../../engine/crates/layerfs-overlay/src/custody/orphan.rs) |
 | Orphans survive any number of installs and failed captures; their work does not depend on Commit count | [`reclaim/orphan.rs`](../../../../engine/crates/layerfs-overlay/src/reclaim/orphan.rs) |
-| A lower layer that an unsettled capture or a captured reader still holds parks the orphan; the release that ends the hold wakes it | [`source_wait.rs`](../../../../engine/crates/layerfs-overlay/src/reclaim/source_wait.rs) |
+| A layer that an unsettled capture or a captured reader still holds parks the orphan that reads it and the retirement of that layer: a Commit acquires its reader some jobs after it sealed the capture. Settling the capture or the last release, whichever is later, wakes the orphan and the retirement | [`source_wait.rs`](../../../../engine/crates/layerfs-overlay/src/reclaim/source_wait.rs) |
 | Lookup-only unlinks defer `fs_inode (generation = -1)` in a separate payload index capped at 4,096 inodes per Workspace. Removed payloads count against the cap until the job settles their undo entries, and queue marking shares the same payload with undo. Opens, writes, metadata mutations and migration materialize the row. Lookup-only READLINK composes from the deferred inode and the retained lower layers without mutating SQLite. FORGET releases in memory when the only lower row is the active tombstone with neither payload nor shrink steps. Overflow writes the orphan row, with no cleanup item before an open or release. | [`orphan.rs`](../../../../engine/crates/layerfs-overlay/src/custody/orphan.rs), [`reclaim/orphan.rs`](../../../../engine/crates/layerfs-overlay/src/reclaim/orphan.rs), [`state.rs`](../../../../engine/crates/layerfs-overlay/src/open/state.rs) |
 | The `orphan_seen` hint false means no orphan row exists, so inode reads stop probing generation `-1` | [`orphan.rs`](../../../../engine/crates/layerfs-overlay/src/custody/orphan.rs) |
 | The `overlay_write_seen()` diagnostic exposes the empty-overlay hint. It starts false on a fresh overlay, flips before a non-read-only SQLite statement (including autocommit writes), and restores on rollback. While false, empty-overlay probes return empty without issuing SQL. | [`connection.rs`](../../../../engine/crates/layerfs-overlay/src/backing/connection.rs) |
@@ -105,14 +105,15 @@ last reference goes   finish_release: up to one step's page inline,
 | 4 | `STALE` | Shrink | Deletes stale cells beyond the boundary |
 | 5 | `STEPS` | Shrink | Deletes dominated staircase rows |
 | 6 | `OPERATION_RECORD` | `release_operation` | Deletes one envelope of an operation's records |
-| 7 | `SERIAL_RETIRE` | Unlink of an unheld file | Retires one serial's layer |
+| 7 | `SERIAL_RETIRE` | Unlink of an unheld file; a layer an orphan released | Retires one serial's layer |
 | 8 | `WAKE_ORPHAN` | A capture settled, or a generation wake | Makes up to 64 orphans parked on that layer ready |
-| 9 | `WAKE_GENERATION` | Last captured-reader release | Makes parked generation items ready |
+| 9 | `WAKE_GENERATION` | A settled capture or the last captured-reader release, whichever is later | Makes parked generation items ready |
 | 12 | `STALE_PIECES` | Shrink of a referenced layer | Deletes a page of pieces the shrink hid |
 
 The schema allows kinds 1 to 12; source uses no 10 or 11. A `FOLD` or
 `RETIRE` item whose generation a captured reader holds is set `ready = 0`
-instead of run. Source: [`ready.rs`](../../../../engine/crates/layerfs-overlay/src/reclaim/ready.rs),
+instead of run, and so is a `SERIAL_RETIRE` item whose generation is captured
+or held. Source: [`ready.rs`](../../../../engine/crates/layerfs-overlay/src/reclaim/ready.rs),
 [`garbage.rs`](../../../../engine/crates/layerfs-overlay/src/reclaim/garbage.rs),
 [`pieces.rs`](../../../../engine/crates/layerfs-overlay/src/reclaim/pieces.rs),
 [`operation_record.rs`](../../../../engine/crates/layerfs-overlay/src/reclaim/operation_record.rs).

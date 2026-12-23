@@ -21,8 +21,14 @@ pub fn refusal(failure: &OperationFailure) -> Option<SdkRefusal> {
         // such an answer (a send or connect failure, or a refusal before any
         // effect) has no stage.
         // A forced teardown's abort and detach dispositions travel too: a
-        // detach the kernel refused `EBUSY` is the one custody a later
-        // unmount or force may ask again (#538).
+        // detach that did not happen (refused `EBUSY`, #538, or failed,
+        // #1230) is the one custody a later unmount or force may ask again.
+        // The advice names a later `--force` only when the daemon said it
+        // admits one (`force_admitted`, #1242): the same facts can describe a
+        // custody it keeps until it exits (a FUSE detach that failed, an NFS
+        // client unmount killed at its deadline, a teardown that panicked).
+        // The message ends with the custody's own words (what `umount`
+        // printed, for an NFS client unmount): the record keeps no other copy.
         OperationCause::Retained(custody) => {
             let mut detail = vec![
                 ("stage", SdkValue::text(stage_text(custody.stage))),
@@ -33,18 +39,29 @@ pub fn refusal(failure: &OperationFailure) -> Option<SdkRefusal> {
                 detail.push(("abort", text(&facts.abort)));
                 detail.push(("detach", text(&facts.detach)));
             }
-            let busy = custody.forced.as_ref().is_some_and(|facts| {
-                facts.abort == AbortDisposition::Written && facts.detach == DetachDisposition::Busy
-            });
+            let admitted = custody.force_admitted && custody.stage == TeardownStage::Detach;
+            let forced = |detach: DetachDisposition| {
+                custody.forced.as_ref().is_some_and(|facts| {
+                    facts.abort == AbortDisposition::Written && facts.detach == detach
+                })
+            };
+            let advice = if admitted && forced(DetachDisposition::Busy) {
+                "aborted; a process still holds the mount, so the kernel refused its detach; unmount again with `--force` once it exits".to_owned()
+            } else if admitted && forced(DetachDisposition::Failed) {
+                "aborted; the detach failed, so the mount is still held; once its cause is gone, a later `--force` unmount may ask for it again".to_owned()
+            } else if admitted && custody.forced.is_none() {
+                "the mount was not detached and is still held; one `--force` unmount may finish it".to_owned()
+            } else {
+                format!(
+                    "teardown custody retained at {}; do not resend",
+                    stage_text(custody.stage)
+                )
+            };
             Some(SdkRefusal {
                 code: "Failed".to_owned(),
-                message: if busy && custody.stage == TeardownStage::Detach {
-                    "aborted; a process still holds the mount, so the kernel refused its detach; unmount again with `--force` once it exits".to_owned()
-                } else {
-                    format!(
-                        "teardown custody retained at {}; do not resend",
-                        stage_text(custody.stage)
-                    )
+                message: match custody.detail.trim() {
+                    "" => advice,
+                    cause => format!("{advice}: {cause}"),
                 },
                 detail: SdkValue::Map(
                     detail.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),

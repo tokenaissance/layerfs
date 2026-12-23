@@ -2,8 +2,8 @@
 //! creation/open with binding validation, and the consuming seal handoff.
 use crate::{
     backend::{error::BackendError, sqlite::lifecycle::identity::FileIdentity, Session},
-    AcquisitionProvider, Committer, ConnectionProfile, HistoryProvider, MergeScratch,
-    PersistenceConfig, SqlWork, SqlitePersistenceProfile, StorageProvider,
+    AcquisitionProvider, Committer, ConnectionProfile, HistoryProvider, PersistenceConfig, SqlWork,
+    SqlitePersistenceProfile, StorageProvider,
 };
 use layerfs_history::{CatalogId, HistoryCatalogConfig};
 use layerfs_storage::port::PersistenceError;
@@ -72,6 +72,16 @@ impl SqliteHandles {
     /// Actual SQL, VM, binding, transaction and BLOB counts.
     pub fn diagnostics(&self) -> Result<SqlWork, PersistenceError> {
         self.storage.session.diagnostics().map_err(Into::into)
+    }
+    /// Latest unexpected background-checkpoint failure, including its operation.
+    /// Expected writer-lane or reader contention is not a failure. An earlier
+    /// record does not change the outcome of any acknowledged Commit.
+    pub fn checkpoint_failure(&self) -> Option<String> {
+        self.storage
+            .session
+            .background
+            .as_ref()
+            .and_then(|checkpointer| checkpointer.last_failure())
     }
 }
 
@@ -259,6 +269,7 @@ impl SqliteHandles {
                 cursor_key,
                 digest_floor,
                 trace_salt,
+                orphans: Default::default(),
                 mark_budget: std::sync::atomic::AtomicU64::new(crate::history::spill::BUDGET_BYTES),
             },
         })
@@ -271,8 +282,6 @@ pub struct SqliteWriter {
     pub storage: Arc<StorageProvider>,
     /// Fused Commit publication on the writable session.
     pub committer: Committer,
-    /// Merge build records on the writable session.
-    pub merge_scratch: MergeScratch,
 }
 
 /// One optional writable session for a Store opened for in-process calls.
@@ -345,7 +354,6 @@ impl DeferredSqliteWriter {
         )?;
         Ok(self.opened.get_or_init(|| SqliteWriter {
             committer: handles.history.committer(),
-            merge_scratch: handles.storage.merge_scratch(),
             storage: handles.storage,
         }))
     }

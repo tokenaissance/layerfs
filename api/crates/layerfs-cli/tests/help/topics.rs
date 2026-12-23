@@ -34,6 +34,39 @@ fn every_family_argument_and_option_has_its_words_and_every_call_an_example() {
 }
 
 #[test]
+fn a_file_calls_guards_say_a_later_commit_merges_and_strict_calls_do_not() {
+    // #1306: a file call checks its guards when it starts; a Commit that
+    // lands later merges. branch publish and workspace commit stay strict.
+    let later = "a Commit that lands later merges, and refuses Conflict only where it cannot";
+    for call in ["write", "edit", "rm", "mkdir", "mv", "cp", "apply"] {
+        let words = guide::arg(&format!("file.{call}"), "expected").unwrap_or("");
+        assert!(
+            words.contains("when the call starts"),
+            "file.{call}: {words}"
+        );
+        assert!(words.contains(later), "file.{call}: {words}");
+        if call != "mkdir" {
+            let words = guide::arg(&format!("file.{call}"), "unchanged_since").unwrap_or("");
+            assert!(
+                words.contains("the head the call starts on"),
+                "file.{call}: {words}"
+            );
+            assert!(words.contains(later), "file.{call}: {words}");
+        }
+    }
+    let create = guide::arg("file.write", "create").unwrap_or("");
+    assert!(create.contains("when the call starts"), "{create}");
+    assert!(
+        create.contains("unless it holds the same bytes"),
+        "{create}"
+    );
+    for call in ["branch.publish", "workspace.commit"] {
+        let words = guide::arg(call, "expected").unwrap_or("");
+        assert!(!words.contains("merges"), "{call}: {words}");
+    }
+}
+
+#[test]
 fn help_reads_at_every_level() {
     let home = tempdir("help-levels");
     // the top: concepts, a first session, the families, the options
@@ -103,6 +136,44 @@ fn a_wrong_command_line_names_what_is_wrong_and_shows_the_usage() {
         err.contains("takes 3 arguments; `/b` is one too many"),
         "{err}"
     );
+    // too many positionals are the mistake even when an option follows them
+    let err = wrong(&["file", "stat", "shop/web", "main", "/a", "/b", "--bogus"]);
+    assert!(
+        err.starts_with("layerfs: file stat takes 3 arguments; `/b --bogus` are too many\n"),
+        "{err}"
+    );
+    // an unquoted command line is named quoted, with or without an option
+    // among its words (#1204)
+    let err = wrong(&["workspace", "exec", "host:x", "git", "status"]);
+    assert!(
+        err.starts_with(
+            "layerfs: workspace exec takes 2 arguments; `status` is one too many; \
+             quote the command line as one word: 'git status'\n"
+        ),
+        "{err}"
+    );
+    let err = wrong(&["workspace", "exec", "host:x", "git", "status", "--short"]);
+    assert!(
+        err.starts_with(
+            "layerfs: workspace exec takes 2 arguments; `status --short` are too many; \
+             quote the command line as one word: 'git status --short'\n"
+        ),
+        "{err}"
+    );
+    // an option before the family: the same words, options after the call
+    let err = wrong(&["--caller", "me", "machine", "list"]);
+    assert_eq!(
+        err,
+        "layerfs: no command `--caller`; options go after the call: \
+         `layerfs machine list --caller me`\n"
+    );
+    let err = wrong(&["--json", "nothing"]);
+    assert!(
+        err.starts_with(
+            "layerfs: no command `--json`; options go after the call: `layerfs <family> <call>"
+        ),
+        "{err}"
+    );
     let _ = std::fs::remove_dir_all(home);
 }
 
@@ -139,5 +210,44 @@ fn a_pipe_gets_text_unless_json_is_requested() {
         "{err}"
     );
     assert!(err.trim_end().ends_with("(InvalidInput)"), "{err}");
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// `file apply --help` shows both input forms, each with an example, and
+/// the writes show their path guards.
+#[test]
+fn file_apply_help_shows_both_inputs_and_writes_their_guards() {
+    let home = tempdir("help-apply");
+    let out = run(&mut layerfs(&home, &["file", "apply", "--help"]));
+    assert_eq!(out.status.code(), Some(0));
+    let help = text(&out.stdout);
+    for part in [
+        "[--patch [<file>|-]] [--from <file>]",
+        "Input",
+        "a unified diff, with --patch",
+        "    --- a/src/app.js",
+        "    +++ b/src/app.js",
+        "a JSON list of changes, without --patch",
+        r#"[{"op":"edit","path":"/src/app.js","old_string":"80","new_string":"8080"},"#,
+        "--unchanged-since C",
+        "--patch -m",
+    ] {
+        assert!(help.contains(part), "{part}: {help}");
+    }
+    let out = run(&mut layerfs(&home, &["file", "write", "--help"]));
+    let help = text(&out.stdout);
+    for part in [
+        "[--create]",
+        "[--unchanged-since C]",
+        "write only a new file",
+    ] {
+        assert!(help.contains(part), "{part}: {help}");
+    }
+    for call in ["edit", "rm", "mv", "cp"] {
+        let out = run(&mut layerfs(&home, &["file", call, "--help"]));
+        let usage = text(&out.stdout);
+        assert!(usage.contains("[--unchanged-since C]"), "{call}: {usage}");
+        assert!(!usage.contains("--create"), "{call}: {usage}");
+    }
     let _ = std::fs::remove_dir_all(home);
 }

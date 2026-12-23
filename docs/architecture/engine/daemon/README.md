@@ -51,6 +51,8 @@ layerfs-daemon --config <file> [--new-session]
   3 bind listen address
   4 Application::start  overlay template, instance key, Store, serving
   5 stdout: LAYERFS_DAEMON_LISTEN <addr>
+    idle::watch         only with idle_exit (host mode)
+    trim::watch         only where TRIMS (Linux, glibc)
   6 Application::serve  accept loop; a passing accept failure: log, 50 ms
 ```
 
@@ -98,6 +100,33 @@ ControlReady, registry empty (no bound Workspace, no bind in flight)
 | A bind racing the ending | The decision and every bind admission take the registry's entries lock: a bind admitted first keeps the Service open; a bind after the decision, even through a `Service` a connection cloned earlier, is refused `Busy` at `mount:ending` ("start another") before any overlay file or Store effect | [`registry.rs`](../../../../engine/crates/layerfs-daemon/src/workspace/registry.rs), [`route/dispatch.rs`](../../../../engine/crates/layerfs-daemon/src/workspace/route/dispatch.rs) |
 | The guard | The launcher's environment guard, which it holds exclusively across placement and mount; the daemon reads and writes no launcher record | [`startup/idle.rs`](../../../../engine/crates/layerfs-daemon/src/application/startup/idle.rs) |
 | The marker | `LAYERFS_DAEMON_IDLE_EXIT` (`layerfs_protocol::provision::daemon_setup::IDLE_EXIT_MARKER`, re-exported as `layerfs_daemon::application::IDLE_EXIT`, so a launcher reads it without depending on the daemon), one stderr line, then exit status 0; a crash writes neither | [`startup/idle.rs`](../../../../engine/crates/layerfs-daemon/src/application/startup/idle.rs) |
+
+### Giving memory back
+
+glibc keeps freed memory in the arena that held it, and the daemon's
+connection and Commit threads spread a large Commit's buffers over every
+arena ([allocator limits](../../control/sandboxes/backends.md): one per
+processor), so an idle daemon stayed at the peak of its largest Commit
+(layerfs-project#352: 780 MiB idle against 30 MiB fresh). The daemon
+process gives it back once quiet:
+
+```text
+Commit answered (or its answer failed), Unmount, ForceUnmount
+  -> Quiet::note(): a counter moved, the answer is not delayed
+layerfs-trim (one thread, started by the daemon process where TRIMS)
+  -> sleeps on the counter, no timer
+  -> it moved: wait until it stays still for QUIET (2 s),
+     or LONGEST (10 s) passed since it first moved
+  -> layerfs_os::process::trim(): malloc_trim(0), every arena's whole
+     free pages back to the kernel; then sleep on the counter again
+```
+
+| Behaviour | Detail | Source |
+| --- | --- | --- |
+| What is noted | A `Commit`, `Unmount` or `ForceUnmount` call (also inside `Observed`), after its answer, whether or not the answer was written | [`connection/workers.rs`](../../../../engine/crates/layerfs-daemon/src/application/connection/workers.rs) (`frees_memory`) |
+| When it trims | Once per burst: after `QUIET` with no note, or `LONGEST` after the burst's first note. Notes less than `QUIET` apart trim at most once per 10 s; notes further apart trim after each one | [`startup/trim.rs`](../../../../engine/crates/layerfs-daemon/src/application/startup/trim.rs) |
+| Where | Only in the daemon process (`cli::run`), and only where `layerfs_os::process::TRIMS` (Linux with glibc); an in-process `Application` notes but never trims. Elsewhere `trim()` does nothing. A watcher thread the OS refuses to start is one stderr line (`layerfs-daemon: heap trim watcher not started: <error>`); the daemon serves on and keeps what it freed | [`startup/cli.rs`](../../../../engine/crates/layerfs-daemon/src/application/startup/cli.rs), [`process/trim.rs`](../../../../engine/crates/layerfs-os/src/process/trim.rs) |
+| Cost | The trim takes each arena's lock in turn for that arena's walk alone, so a thread allocating meanwhile waits at most for one arena's walk; the whole trim took 11 to 21 ms in ten trims after eight 24 MiB Commits each, as printed by `tests/standalone/idle_memory.rs` on 14 processors with the daemon's allocator settings (#1269). A page given back is a page fault when used again. `malloc_trim` is in every glibc since 2.8; nothing newer is linked | [`process/trim.rs`](../../../../engine/crates/layerfs-os/src/process/trim.rs) |
 
 ### Phases and Hello
 
@@ -175,8 +204,7 @@ compatibility decision.
 | Idle reap | A pool slot parked in `receive()` for `idle_ttl_ms` is freed, its worker detached and its socket fenced, only under admission pressure | [`connection/slots.rs`](../../../../engine/crates/layerfs-daemon/src/application/connection/slots.rs) (`reap_idle`), [`startup/lifecycle.rs`](../../../../engine/crates/layerfs-daemon/src/application/startup/lifecycle.rs) (`State::detach`) |
 | Request deadline | A pool request gets `request_deadline_ms` from its decode and is expired only when a later successful `accept` finds it still running: the sweep comes before that accept's own admission, pool full or not, and no timer runs while no connection arrives, so a request answered first keeps its answer. Expired: slot freed, worker detached, socket closed, record `Expired`; the caller's receive fails and it sees an unknown outcome (`Unavailable`, [Control: Sandboxes](../../control/sandboxes/README.md#limits-and-failures)). The detached worker still runs its request to the end, a [Commit](../commit/README.md#custody-and-settle) included, outside the pool bound. Reserved slots are never reaped or expired | [`connection/workers.rs`](../../../../engine/crates/layerfs-daemon/src/application/connection/workers.rs) (`serve`, `connection`), [`connection/slots.rs`](../../../../engine/crates/layerfs-daemon/src/application/connection/slots.rs) (`reap_expired`), [`startup/lifecycle.rs`](../../../../engine/crates/layerfs-daemon/src/application/startup/lifecycle.rs) (`State::detach`) |
 | First record | Socket timeouts are `handshake_ms` until the first record arrives, then cleared | [`connection/workers.rs`](../../../../engine/crates/layerfs-daemon/src/application/connection/workers.rs) |
-| Write bodies | Bodies a call declares (`fs.write`, `fs.apply`) are read and dropped: Store calls are not served here | [`connection/bodies.rs`](../../../../engine/crates/layerfs-daemon/src/application/connection/bodies.rs) |
-| Observed calls | Run once; numeric records (at most 64 of 4 096 bytes) go to stderr; a traced call also returns `Reply::Observed` with timing, SQL, delta, FUSE opcode and Commit storage telemetry | [`observed/records.rs`](../../../../engine/crates/layerfs-daemon/src/application/observed/records.rs), [`telemetry.rs`](../../../../engine/crates/layerfs-daemon/src/telemetry.rs) |
+| Observed calls | The product sends one: the traced Commit of `workspace commit --detail`. Run once; numeric records (at most 64 of 4 096 bytes) go to stderr; a traced call also returns `Reply::Observed` with timing, SQL, delta, FUSE opcode and Commit telemetry. A Commit's records are section 15 (`commit_namespace`, ending in the whole-file chunk wall `file_chunk_ns`), section 16 (`commit_storage`) and section 40 (`commit_save`: the nine Save stages' calls and walls, the four hand-off walls, the selection profile and the Store calls the Save thread waited on), named by `tools/decode_observations.py`; its traced reply carries the same as `construction`, `storage` and `save`. Off-thread and producer walls overlap the Save thread's stages and never add to them | [`observed/records.rs`](../../../../engine/crates/layerfs-daemon/src/application/observed/records.rs), [`observed/schema.rs`](../../../../engine/crates/layerfs-daemon/src/application/observed/schema.rs), [`telemetry.rs`](../../../../engine/crates/layerfs-daemon/src/telemetry.rs), [`decode_observations.py`](../../../../tools/decode_observations.py) |
 | Failure custody | A failed connection frees its slot at once. A channel or I/O failure before any decoded request is logged only; any other (decode error, uncertain refusal, failed reply, expiry, reclaim) is kept as a `RetainedFailure`: at most 64, each visible for 1 h, cause at most 512 bytes | [`connection/retained.rs`](../../../../engine/crates/layerfs-daemon/src/application/connection/retained.rs), [`startup/lifecycle.rs`](../../../../engine/crates/layerfs-daemon/src/application/startup/lifecycle.rs) (`disposition`) |
 | Reclaim | `backend.daemon.reclaim { slot, generation }` detaches one worker, closes its socket and records `Reclaimed`; a vacant slot or a newer generation is `Invalid`; it never touches a Workspace | [`connection/workers.rs`](../../../../engine/crates/layerfs-daemon/src/application/connection/workers.rs) |
 | Worker thread | The accept loop joins a worker only when its slot is admitted again after that worker released the slot itself. A slot taken from its worker (expired, reclaimed, idle-reaped) detaches the thread, so the loop never waits for one that a request or a Store/fence wait still holds. A thread that then ends by a panic is one line (`layerfs-daemon: control worker of slot <n> ended by a panic; its slot is free, serving continues`); a panic inside a connection is retained as its `Worker` failure. A thread the OS refuses to start closes its connection before any byte of a hello, frees its slot at once and is recorded as its `Worker` failure (`dropped before completion`); the daemon serves on, the same process. `CustodyGuard` settles any admitted Workspace out of `Committing`/`Attaching`/`Closing` (and `Leaving`/`ExportLeaving`) when a connection panics | [`connection/workers.rs`](../../../../engine/crates/layerfs-daemon/src/application/connection/workers.rs) (`serve`), [`startup/lifecycle.rs`](../../../../engine/crates/layerfs-daemon/src/application/startup/lifecycle.rs) (`State::detach`), [`registry.rs`](../../../../engine/crates/layerfs-daemon/src/workspace/registry.rs) (`CustodyGuard`) |
@@ -194,7 +222,7 @@ the caller's process ([Store calls](../store-calls/README.md)).
 | `backend.daemon.reclaim` | `{ outcome: "reclaimed" }` (see Connections) | [`connection/workers.rs`](../../../../engine/crates/layerfs-daemon/src/application/connection/workers.rs) |
 | `backend.daemon.workspace.get_storage` | Overlay row counts from `Overlay::resources()`: `inodes`, `entries`, `payload`, `metadataRows`; no base walk | [`operator/list_changes.rs`](../../../../engine/crates/layerfs-daemon/src/operator/list_changes.rs) |
 | `backend.daemon.workspace.list_changes` | One page of changed paths (`path`, `kind`, `markers`), `hasMore`, `nextPagePos`; walks base and live trees in bounded windows over one diagnostic base source, released once | [`operator/list_changes.rs`](../../../../engine/crates/layerfs-daemon/src/operator/list_changes.rs) |
-| `sandbox.list_workspaces` | History from the Store plus one view per bound Workspace. With `history: false`, the Workspace views alone (`{ kind, version, workspaces }`): the project's stack and one Branch record per mounted Branch are read, and no Branch page, Layer, Commit or Store statistic | [`status/list.rs`](../../../../engine/crates/layerfs-daemon/src/workspace/status/list.rs), [`operator/list_workspaces.rs`](../../../../engine/crates/layerfs-store-service/src/families/operator/list_workspaces.rs) `workspaces` |
+| `sandbox.list_workspaces` | History from the Store plus one view per bound Workspace. With `history: false`, the Workspace views alone (`{ kind, version, workspaces }`): the project's stack is read once, outside the registry lock, and only the Workspaces bound to that project are copied and observed; one Branch record per Branch they are mounted on is read, and no Branch page, Layer, Commit or Store statistic | [`status/list.rs`](../../../../engine/crates/layerfs-daemon/src/workspace/status/list.rs), [`operator/list_workspaces.rs`](../../../../engine/crates/layerfs-store-service/src/families/operator/list_workspaces.rs) `workspaces_for_stack` |
 | `sandbox.doctor_workspaces` | A page of 32 registry facts taken with `try_lock`: no Store, SQL or overlay job; `Busy` while the registry is held | [`status/doctor.rs`](../../../../engine/crates/layerfs-daemon/src/workspace/status/doctor.rs) |
 
 The `backend.daemon.workspace.*` calls select a Workspace by its mount
@@ -218,7 +246,7 @@ kernel request (FUSE loop or NFS export)
 | `directory_visit`, `publish_cookies`, `close_directory` | READDIR page, cookies, RELEASEDIR |
 | `read_visit`, `close_file` | READ window, RELEASE |
 | `base` | The immutable base view through the Workspace's Store reader |
-| `recognize` | Compare written bytes with committed content to form `WriteClaims`; no SQL, never on the receiving loop |
+| `recognize` | Compare written bytes with committed content to form `WriteClaims`; no SQL, outside the owner job |
 | `forget`, `reserve_serial`, `reply_attempted` | `kernel_forget`; one inode serial (one early refill at low water); settle a reply ticket |
 
 The fence is consulted only at owner admission, Store reader admission and
@@ -269,7 +297,7 @@ before the Durable sync branches in `install.rs` can run.
 | --- | --- | --- |
 | Config record | 8 192 bytes | [`startup/config.rs`](../../../../engine/crates/layerfs-daemon/src/application/startup/config.rs) |
 | Control connections | `connections` + 1 reserved; then an `AdmissionNotice` | [`connection/workers.rs`](../../../../engine/crates/layerfs-daemon/src/application/connection/workers.rs) |
-| Request deadline | `request_deadline_ms` of the setup record ([Bridge](../bridge/README.md#daemon-setup)); a Sandbox provisions 300 s (`REQUEST_DEADLINE_MS`) | [`connection/workers.rs`](../../../../engine/crates/layerfs-daemon/src/application/connection/workers.rs), [`serve.rs`](../../../../control/crates/layerfs-sandbox/src/lifecycle/serve.rs) |
+| Request deadline | `request_deadline_ms` of the setup record ([Bridge](../bridge/README.md#daemon-setup)); a Sandbox provisions one hour (`REQUEST_DEADLINE_MS`), long enough that a Commit of a large target answers its caller; the cost is that a wedged request holds its pool slot up to an hour before a later accept expires it (`backend.daemon.reclaim` frees it sooner) | [`connection/workers.rs`](../../../../engine/crates/layerfs-daemon/src/application/connection/workers.rs), [`serve.rs`](../../../../control/crates/layerfs-sandbox/src/lifecycle/serve.rs) |
 | An `accept` failure passed over | 50 ms pause (`PAUSE`); one stderr line of a kind per 10 s (`LOG_EVERY`) | [`connection/accept.rs`](../../../../engine/crates/layerfs-daemon/src/application/connection/accept.rs) |
 | Retained connection failures | `LIMIT` 64, `TTL` 1 h, oldest dropped first | [`connection/retained.rs`](../../../../engine/crates/layerfs-daemon/src/application/connection/retained.rs) |
 | Workspaces | `namespaces`; one more Mount is `Capacity`; a stopped maintenance failure also refuses Mount with `Capacity` | [`route/dispatch.rs`](../../../../engine/crates/layerfs-daemon/src/workspace/route/dispatch.rs) |

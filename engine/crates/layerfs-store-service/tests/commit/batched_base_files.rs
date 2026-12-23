@@ -84,7 +84,10 @@ struct Wire {
 // the files to open are asked in one length demand and fetched in one
 // object batch per captured inode page (two pages here). In
 // `commit.hidden` five of its seven files are opened (bytes changed, or
-// size not the base length) and two kept (mode only, mtime only).
+// size not the base length) and two kept (mode only, mtime only). The
+// `commit.hidden` root moved with layerfs-project#387: file 5's mtime-only
+// change is now saved, so its value (and the root) differ from
+// `e11d8c8d0f`'s; the read demands do not.
 const PINS: &[Pin] = &[
     Pin {
         scenario: "commit.warm",
@@ -104,7 +107,7 @@ const PINS: &[Pin] = &[
 ];
 const HIDDEN: &[Pin] = &[Pin {
     scenario: "commit.hidden",
-    root: "65c70deea0ad66ec74c90b46eadc7083e4c47c632879bc924a24bfea244e98bd",
+    root: "cdb1de5ed3ae5acbf821a54225ce0e78a66277efb8225678669edd001245a7b9",
     demands: [1, 1],
 }];
 
@@ -120,6 +123,12 @@ const HIDDEN: &[Pin] = &[Pin {
 // them at first use; statements are unchanged. `commit.warm` 27 to 22 round
 // trips (begin 4 to 3, construct 11 to 9, logical.count 2 to 1, publish.fused
 // 2 to 1), `commit.metadata` 12 to 11 (publish.fused 2 to 1).
+// #345 (layerfs-project#342): `commit.edits` saves more than one wave, so it
+// publishes the first on a publication peer while it prepares the next, and
+// the writer counts the peer's work: one connect, its backend check (one
+// trip, one statement), its first preparation of the pack and row
+// statements (one trip) and the wave's second flight (one trip). Writer
+// 13 to 16 trips, 25 to 26 statements; construct 9 to 12.
 const POSTGRESQL: &[Wire] = &[
     Wire {
         scenario: "commit.warm",
@@ -148,9 +157,9 @@ const POSTGRESQL: &[Wire] = &[
     },
     Wire {
         scenario: "commit.edits",
-        writer: [0, 13, 25, 3],
+        writer: [1, 16, 26, 3],
         workspace: [0, 3, 3, 0],
-        phases: &[("construct", 9), ("finish", 6), ("publish.fused", 1)],
+        phases: &[("construct", 12), ("finish", 6), ("publish.fused", 1)],
     },
 ];
 
@@ -353,6 +362,10 @@ fn hidden(dir: &Path, selection: &dyn Fn() -> StoreSelection, branch: BranchId) 
         assert_eq!(bytes, want, "{target}: committed bytes");
         assert_eq!(stat.logical_len, want.len() as u64, "{target}: length");
         assert_eq!(stat.metadata.mode & 0o7777, mode, "{target}: mode");
+        // File 5's only change was its mtime: the Commit saved it.
+        if index == 5 {
+            assert_eq!(stat.metadata.mtime_seconds, NOW - 5, "{target}: mtime");
+        }
     }
     m.finish().unwrap();
     opened.unmount(workspace);
@@ -398,7 +411,7 @@ fn measure(
     let started = Instant::now();
     let success = workspace
         .commit_captured(&CommitOptions {
-            author: None,
+            caller: None,
             force: false,
             message: Some(scenario.to_owned()),
             expected: None,

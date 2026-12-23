@@ -68,6 +68,15 @@ pub enum CommitError {
         paths: u64,
         limit: u64,
     },
+    /// The head moved again after the merge and changed a file this Commit
+    /// changed too, larger than the in-lane merge reads (`limit` bytes) but
+    /// within what the merge before the lane merges line by line; nothing
+    /// is published, and the next Commit decides it before the lane: it
+    /// merges the file, or reports its conflict (#1265).
+    LaneText {
+        bytes: u64,
+        limit: u64,
+    },
     /// A merge would install a root other than the Workspace's own while
     /// rows written after the capture change what the merge changed: those
     /// rows were computed against the old base (`live.rs`). Nothing is
@@ -95,6 +104,25 @@ pub struct CapturedConstruction {
     pub released: Vec<ReleasedOwner>,
     /// The submission failure that ended the release sequence.
     pub release_error: Option<OwnerError>,
+    /// Both threads' hand-over walls of the pipeline, once it ran.
+    pub handoff: CommitHandoff,
+}
+/// Hand-off call walls between the construct producer thread and the Save
+/// thread during one pipelined Commit. The two threads' walls overlap each
+/// other and the Commit's phases; never add them to either.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct CommitHandoff {
+    /// Save thread wall accepting finalized objects and serving the
+    /// producer's reads.
+    pub accept_ns: u64,
+    /// Save thread wall waiting for the producer's next message or its
+    /// result, immediate receives included.
+    pub wait_ns: u64,
+    /// Producer wall handing a message to the queue, non-blocking sends
+    /// included.
+    pub blocked_ns: u64,
+    /// Producer wall waiting for the Save thread to answer a same-Save read.
+    pub read_wait_ns: u64,
 }
 /// One owner of a namespace attempt whose release is known done.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -116,7 +144,7 @@ pub struct CommitOptions {
     /// Description of the captured filesystem change.
     pub message: Option<String>,
     /// Who makes the Commit (#1104).
-    pub author: Option<String>,
+    pub caller: Option<String>,
     /// The head the Commit must be made over (`--expected`): the node the
     /// Branch answers as its head, its head Commit or else its base Layer.
     /// Checked when the head is read and again inside the publication's
@@ -164,6 +192,9 @@ pub struct CommitSuccess {
     pub merge: Option<MergeReport>,
     pub saved: WriteOutcome,
     pub storage: Diagnostics,
+    /// The Save's stage walls and selection profile, as its handle
+    /// recorded them (`Storage::save_work`); diagnostics, not a contract.
+    pub save: Option<layerfs_storage::save::SaveWork>,
     /// `None` when an unchanged Workspace answered UpToDate without one.
     pub capture: Option<Capture>,
     /// The product constructor's receipt; None under a caller's constructor.

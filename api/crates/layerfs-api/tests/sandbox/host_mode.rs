@@ -160,6 +160,11 @@ fn host_mount_refusals_come_before_any_effect() {
     );
     let stray = mount(&[("sandbox", t("s1")), ("path", t("/tmp"))]);
     assert_eq!(refused(&home, "workspace.mount", &stray).0, "InvalidInput");
+    // `--allow-other` is a host mount option (#1207)
+    let shared = mount(&[("sandbox", t("s1")), ("allow_other", SdkValue::Bool(true))]);
+    let (code, message) = refused(&home, "workspace.mount", &shared);
+    assert_eq!(code, "InvalidInput", "{message}");
+    assert!(message.contains("--host"), "{message}");
     // `--path` must be an existing empty directory the caller owns
     let full = home.join("full");
     std::fs::create_dir(&full).unwrap();
@@ -178,6 +183,12 @@ fn host_mount_refusals_come_before_any_effect() {
         let args = mount(&[
             ("host", SdkValue::Bool(true)),
             ("writeback", SdkValue::Bool(true)),
+        ]);
+        let (code, message) = refused(&home, "workspace.mount", &args);
+        assert_eq!(code, "Unsupported", "{message}");
+        let args = mount(&[
+            ("host", SdkValue::Bool(true)),
+            ("allow_other", SdkValue::Bool(true)),
         ]);
         let (code, message) = refused(&home, "workspace.mount", &args);
         assert_eq!(code, "Unsupported", "{message}");
@@ -272,11 +283,33 @@ fn host_mode_mounts_runs_commits_and_ends_idle() {
         format!("on the host\n{uid}\n"),
         "commands run as the caller"
     );
-    ok(
+    // the long form says where the Commit's time went (layerfs-project#343)
+    let committed = ok(
         &home,
         "workspace.commit",
-        &[("workspace", t("host:work")), ("message", t("on the host"))],
+        &[
+            ("workspace", t("host:work")),
+            ("message", t("on the host")),
+            ("detail", SdkValue::Bool(true)),
+        ],
     );
+    let timings = committed.get("timings").expect("timings");
+    let total = timings.get_int("total_us").expect("total_us");
+    let phases = timings.get("phases").expect("phases");
+    let construct = phases.get_int("construct_us").expect("construct_us");
+    assert!(total >= construct && construct > 0, "{timings:?}");
+    for (lane, key) in [
+        ("producer", "chunk_us"),
+        ("save", "accept_us"),
+        ("background", "publications"),
+    ] {
+        let lane = timings.get(lane).unwrap_or(&SdkValue::Null);
+        assert!(lane.get_int(key).is_some(), "{timings:?}");
+    }
+    println!("COMMIT_TIMINGS {}", layerfs_home::json::print(timings));
+    // the short form does not
+    let same = ok(&home, "workspace.commit", &[("workspace", t("host:work"))]);
+    assert!(same.get("timings").is_none(), "{same:?}");
     // the host environment is built in: never removed
     let (code, message) = refused(&home, "sandbox.remove", &[("sandbox", t("host"))]);
     assert_eq!(code, "InvalidInput", "{message}");

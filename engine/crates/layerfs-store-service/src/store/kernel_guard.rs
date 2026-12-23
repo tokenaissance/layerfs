@@ -6,17 +6,14 @@
 //! kernel. The guard checks what this process can verify before it opens any
 //! file: the platform, the Store's own directory (a real `0700` directory
 //! owned by this user) and the type of the filesystem holding it, from an
-//! allowlist of local filesystems. Anything else is `Unsupported` with its
-//! reason; there is no other route to fall back to.
+//! allowlist of local filesystems ([`layerfs_persistence::local_filesystem`],
+//! the check a merge's spill folder passes too). Anything else is
+//! `Unsupported` with its reason; there is no other route to fall back to.
 use std::path::Path;
 
-/// Filesystems that carry the Store's locks: ext4, xfs and btrfs.
+/// 9p's `statfs` type: WSL2 serves the Windows drives under `/mnt` with it.
 #[cfg(target_os = "linux")]
-const LOCAL: [(nix::sys::statfs::FsType, &str); 3] = [
-    (nix::sys::statfs::EXT4_SUPER_MAGIC, "ext4"),
-    (nix::sys::statfs::XFS_SUPER_MAGIC, "xfs"),
-    (nix::sys::statfs::BTRFS_SUPER_MAGIC, "btrfs"),
-];
+const V9FS_MAGIC: u64 = 0x0102_1997;
 
 /// Why direct Store access is refused here: the reason of `Unsupported`.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -83,26 +80,21 @@ pub fn check(store: &Path) -> Result<&'static str, Unsupported> {
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        check_private_directory(directory)?;
-        let stat = nix::sys::statfs::statfs(directory).map_err(|error| {
-            Unsupported(format!(
-                "the Store's directory {} cannot be examined: {error}",
+        // Before the mode: a 9p folder shows 0777 whatever chmod does, so
+        // the private-directory check would ask for a chmod that cannot work.
+        if nix::sys::statfs::statfs(directory)
+            .is_ok_and(|stat| stat.filesystem_type().0 as u64 == V9FS_MAGIC)
+        {
+            return Err(Unsupported(format!(
+                "the Store's directory {} is on a 9p filesystem (WSL2 serves the Windows \
+                 drives under /mnt with it), which keeps neither a private mode nor SQLite's \
+                 locks; keep the LayerFS home (LAYERFS_ROOT) on the Linux filesystem, such as \
+                 the default ~/.layerfs",
                 directory.display()
-            ))
-        })?;
-        let kind = stat.filesystem_type();
-        LOCAL
-            .iter()
-            .find(|(magic, _)| *magic == kind)
-            .map(|(_, name)| *name)
-            .ok_or_else(|| {
-                Unsupported(format!(
-                    "filesystem 0x{:x} at {} does not carry SQLite locks between kernels; \
-                     direct Store access needs ext4, xfs or btrfs",
-                    kind.0,
-                    directory.display()
-                ))
-            })
+            )));
+        }
+        check_private_directory(directory)?;
+        local(directory)
     }
     // macOS native (LAYERFS_SANDBOX=native): the daemon, the SDK and every
     // command share this one macOS kernel, so the Store's locks coordinate
@@ -114,21 +106,7 @@ pub fn check(store: &Path) -> Result<&'static str, Unsupported> {
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
         check_private_directory(directory)?;
-        let stat = nix::sys::statfs::statfs(directory).map_err(|error| {
-            Unsupported(format!(
-                "the Store's directory {} cannot be examined: {error}",
-                directory.display()
-            ))
-        })?;
-        match stat.filesystem_type_name() {
-            "apfs" => Ok("apfs"),
-            "hfs" => Ok("hfs"),
-            other => Err(Unsupported(format!(
-                "filesystem {other} at {} does not carry SQLite locks between kernels; \
-                 direct Store access needs apfs or hfs",
-                directory.display()
-            ))),
-        }
+        local(directory)
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
@@ -137,4 +115,23 @@ pub fn check(store: &Path) -> Result<&'static str, Unsupported> {
             "direct Store access needs the daemons' Linux kernel".to_owned(),
         ))
     }
+}
+
+/// The type of the filesystem holding the Store's `directory`, from the
+/// allowlist of local filesystems.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn local(directory: &Path) -> Result<&'static str, Unsupported> {
+    use layerfs_persistence::NotLocal;
+    layerfs_persistence::local_filesystem(directory).map_err(|reason| match reason {
+        NotLocal::Unexamined(error) => Unsupported(format!(
+            "the Store's directory {} cannot be examined: {error}",
+            directory.display()
+        )),
+        NotLocal::Other(kind) => Unsupported(format!(
+            "filesystem {kind} at {} does not carry SQLite locks between kernels; \
+             direct Store access needs {}",
+            directory.display(),
+            layerfs_persistence::LOCAL_NAMES
+        )),
+    })
 }

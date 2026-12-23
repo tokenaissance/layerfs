@@ -43,9 +43,10 @@ pub struct ConnectionProfile {
     pub checkpoint_fullfsync: i64,
     /// The same setting read back from the checkpoint thread's connection,
     /// which runs the routine PASSIVE passes of a Normal session: 0, plain
-    /// `fsync`; the idle and last-close checkpoints run on this session's
-    /// connection (`checkpoint_fullfsync` above). `None` when the session has
-    /// no checkpoint thread (read-only and diagnostic sessions).
+    /// `fsync`. Its automatic idle TRUNCATE temporarily selects 1 and attempts
+    /// restoration to 0 on every exit; explicit idle and last-close checkpoints use this
+    /// session's `checkpoint_fullfsync` above. `None` when the session has no
+    /// checkpoint thread (read-only and diagnostic sessions).
     pub checkpoint_thread_checkpoint_fullfsync: Option<i64>,
     /// Database page bytes.
     pub page_size: i64,
@@ -424,14 +425,15 @@ impl Session {
             // and 42 to 44 (schema version 2) record no Commit attempt;
             // schema version 3 (#776 R1) does. Versions 56 to 58 and 62 to
             // 64 (schema version 3) record no Commit author; schema version
-            // 4 (#1104) does. Such a Store is refused here, never misread or
-            // converted.
+            // 4 (#1104) does, and schema version 5 names it the caller.
+            // Such a Store is refused here, never misread or converted.
             let acquisition = match stored {
-                76..=78 => crate::SqliteAcquisitionSchema::Absent,
-                82..=84 => crate::SqliteAcquisitionSchema::Tables,
+                96..=98 => crate::SqliteAcquisitionSchema::Absent,
+                102..=104 => crate::SqliteAcquisitionSchema::Tables,
                 16..=18 | 22..=24 => return Err(BackendError::SchemaVersion1),
                 36..=38 | 42..=44 => return Err(BackendError::SchemaVersion2),
                 56..=58 | 62..=64 => return Err(BackendError::SchemaVersion3),
+                76..=78 | 82..=84 => return Err(BackendError::SchemaVersion4),
                 _ => {
                     return Err(if diagnostic {
                         BackendError::UnsupportedSchemaVersion(stored)
@@ -441,8 +443,8 @@ impl Session {
                 }
             };
             let layout = match stored - acquisition.version_offset() {
-                76 => crate::SqlitePackLayout::Monolithic,
-                77 => crate::SqlitePackLayout::GroupRows,
+                96 => crate::SqlitePackLayout::Monolithic,
+                97 => crate::SqlitePackLayout::GroupRows,
                 _ => crate::SqlitePackLayout::GroupRowsIndexed,
             };
             (layout, acquisition)

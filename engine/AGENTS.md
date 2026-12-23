@@ -50,8 +50,8 @@ is in the [archived guide history](../docs/research/history/agents-guides/README
   planned. Privileged command cancellation and client provenance are outside
   the owner's scope.
 - **Where to start:** cluster-one work with the
-  [handbook](../docs/general/cluster_one_handbook.md) and the
-  [CAS/CDC/delta guide](../docs/general/cas_cdc_deltaencoding_handbook.md);
+  [handbook](../docs/develop/cluster_one_handbook.md) and the
+  [CAS/CDC/delta guide](../docs/develop/cas_cdc_deltaencoding_handbook.md);
   cluster-two work with the engine topics it touches, the
   [flows](../docs/architecture/flows/README.md) and
   [Where each call runs](../docs/architecture/control/README.md#where-each-call-runs).
@@ -169,12 +169,12 @@ lifecycles (names and paths rechecked 2026-11-16):
 ## Optimization and performance debugging
 
 Before changing a performance-sensitive path or diagnosing a performance
-finding, read the [optimization guide](../docs/general/optimization-guide.md);
+finding, read the [optimization rules](../docs/develop/optimization.md#part-1-rules);
 its FUSE, SQLite and complexity rules are mandatory. Reject quadratic or worse
 scaling; use SQLite-backed mutable indexes and state, not custom duplicate
 trees or graphs; account for request, SQL, I/O, copy, residency and cleanup
 work. A SQLite claim needs both EXPLAIN and correlated runtime database
-profiling. The [optimization handbook](../docs/general/optimization-handbook.md)
+profiling. The [optimization procedure](../docs/develop/optimization.md#part-2-procedure)
 is the working procedure. A docs-only change needs no campaign.
 
 ## Product source and external verification
@@ -282,19 +282,26 @@ For product, API, manifest or runtime-source changes, run from the repository
 root with the root manifest:
 
 ```sh
-cargo +1.85.1 test --locked --all-targets --no-run
-# Execute the compiled tests per package under an explicit timeout <=120 s.
-cargo +1.85.1 clippy --locked --all-targets -- -D warnings
+cargo +1.85.1 test --locked --workspace --tests --no-run
+# Run the compiled test executables the change reaches, each under an explicit
+# timeout <=120 s (docs/develop/test-speed.md).
+cargo +1.85.1 clippy --locked --workspace --all-targets -- -D warnings
 cargo +1.85.1 fmt --all -- --check
 python3 -B tools/check_product_boundary.py
 python3 -B tools/check_product_boundary.py --retired-names  # must PASS
 python3 -B -m unittest discover -s tools -p 'test_*.py'
 ```
 
-- **With the [worktree launcher](../docs/general/parallel-worktrees.md)**, run
-  the same checks per package through `tools/worktree.py cargo` (it refuses
-  workspace aggregates): tests on Linux where they need a Linux Store or
-  mount, Clippy on macOS when the Linux build image has none.
+- **One build shape, scoped runs.** Build exactly the two commands above
+  (clippy checks `--all-targets`, examples and benches too; the test build
+  needs only `--tests`; the two build apart and both stay fixed), never
+  narrowed by `-p` or `--test` and with the repository profile
+  (`Cargo.toml`): a narrowed build resolves features differently, recompiles
+  over a hundred crates and leaves a second variant of them in the target
+  (#1344). Scope what you *run* to the change. Inside LayerFS the build
+  starts from the warm build of `main`
+  ([Rust example](../skills/develop-in-layerfs/examples/rust-layerfs.md)).
+  Tests that need a Linux Store or mount run on Linux.
 - **A bug fix** adds a test that fails on the parent commit and passes on the
   fix; run it once against the parent's source and report the result.
 - **Run once, at final identity:** the required covering checks; diagnose a
@@ -322,7 +329,7 @@ python3 -B -m unittest discover -s tools -p 'test_*.py'
   identities; keep the transport's required-profile refusal. A docs build
   proves no binary profile.
 - **Measurements** also follow the
-  [measurement workflow](../docs/general/agent-measurement-policy.md) and the
+  [measurement workflow](../docs/policy/agent-measurement-policy.md) and the
   [owning harness guide](https://github.com/Ephemeral-AI-Lab/layerfs-benchmark/blob/main/fs-bench-pro/AGENTS.md);
   frozen identities, cache states and budgets are evidence contracts, not
   product limits.
@@ -349,7 +356,7 @@ the fork's tag `v0.18.0-layerfs.1`.
 - A revision change updates the manifest, lockfile and
   [FUSE architecture page](../docs/architecture/engine/kernel-routes/fuse.md#fuser-git-dependency)
   together, needs owner approval ([code review policy](../docs/policy/code-review.md))
-  and a fresh `tools/worktree.py prepare` in each worktree.
+  and a fresh `cargo fetch --locked` wherever a build reuses a Cargo home.
 - Earlier pins, decisions, Docker acceptance and the Linux fractional
   signed-minimum FAIL stay in
   [the historical records](https://github.com/Ephemeral-AI-Lab/layerfs/tree/8cfb6e273470d0bb2a4ec5a9256fcf4972441eb5/engine/patches/fuser-0.18.0);
@@ -367,3 +374,4 @@ dependency change is authorized.
 | `layerfs-os` | `src/process/darwin.rs`, macOS only | `proc_pidinfo`, `proc_listallpids` and the `sysctl` boot id, each with its SAFETY comment; moved below the drivers by layerfs-project#112 (finding R10, accepted 2026-11-06, #101 M-3), into `layerfs-bridge` (now `layerfs-os`, #828) |
 | `layerfs-os` | `src/process/inherit.rs`, Unix | `Command::pre_exec` marking every descriptor above stderr close-on-exec in a spawned host worker (Linux `close_range(3, ~0, CLOSE_RANGE_CLOEXEC)`, else `fcntl` over the descriptors listed before the fork), each with its SAFETY comment; #833 review finding 1, owner approved 2026-11-27 ("Approve it") |
 | `layerfs-os` | `src/process/exit_on.rs`, Unix | `sigaction` setting a handler for `SIGINT`/`SIGTERM` once the CLI's signal wait failed, and the handler's `_exit` with the CLI's outcome-unknown code (3) unless its answer is written, each with its SAFETY comment; the handler does only atomic loads and `_exit`; layerfs-project#373 review 7, owner approved 2026-12-08 ("Approve it") |
+| `layerfs-os` | `src/process/trim.rs`, Linux with glibc | `malloc_trim(0)`, giving every arena's whole free pages back to the kernel once the daemon goes quiet after a Commit or an unmount, with its SAFETY comment; elsewhere a no-op; layerfs-project#352, owner approved 2026-12-14 ("Approve it") |

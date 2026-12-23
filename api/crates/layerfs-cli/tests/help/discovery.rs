@@ -38,7 +38,7 @@ fn version_identifies_source_and_features_without_a_home() {
     // the Store formats this build writes (#804 §2)
     assert_eq!(
         json::print(value.get("formats").unwrap()),
-        r#"{"sqlite":4,"postgresql":5}"#
+        r#"{"sqlite":5,"postgresql":8}"#
     );
     assert!(!home.exists());
 }
@@ -66,14 +66,10 @@ fn capabilities_include_the_table_and_cli_only_commands() {
     let Some(SdkValue::List(switches)) = value.get("switches") else {
         panic!("switches list");
     };
-    let stream = switches
+    // `--stream` is gone (#1274)
+    assert!(!switches
         .iter()
-        .find(|c| c.get_text("name") == Some("--stream"))
-        .unwrap();
-    assert_eq!(
-        stream.get("calls"),
-        Some(&SdkValue::List(vec![SdkValue::text("workspace.exec")]))
-    );
+        .any(|c| c.get_text("name") == Some("--stream")));
     for flag in ["-h", "--help", "--", "--message-from"] {
         assert!(
             switches.iter().any(|s| s.get_text("name") == Some(flag)),

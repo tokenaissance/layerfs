@@ -9,8 +9,8 @@ use crate::policy::{ConstructionCapacities, ConstructionPolicy};
 use super::decide::text::Hunk;
 use super::rule::lww::Rules;
 
-/// Kind of one conflicting path.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Kind of one conflicting path, ordered as declared.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum ConflictKind {
     /// Both sides changed a file's lines differently.
     Content,
@@ -22,13 +22,23 @@ pub enum ConflictKind {
     DeleteModify,
     /// The sides disagree on the entry's kind.
     Type,
-    /// Both changed a file that is not bounded text; ours is kept unmarked.
+    /// Both changed a file that is not text (not UTF-8, or it holds a NUL
+    /// byte; a version too large to merge is judged by its first 8,000
+    /// bytes); ours is kept unmarked.
     Binary,
     /// A file still holds an unresolved marker block.
     Markers,
     /// Both changed a file's mode, to different modes; the decided entry's
     /// mode is kept (#352 F-052).
     Mode,
+    /// Both changed a file one of whose versions is larger than a merge
+    /// compares line by line, and whose first 8,000 bytes are text; ours
+    /// is kept unmarked (#1265).
+    TooLarge,
+    /// Both changed one attribute key of a file other than its mode and
+    /// mtime, to different values; the decided entry's value is kept
+    /// (#1395).
+    Attribute,
 }
 
 impl ConflictKind {
@@ -43,6 +53,8 @@ impl ConflictKind {
             Self::Binary => "binary",
             Self::Markers => "markers",
             Self::Mode => "mode",
+            Self::TooLarge => "too_large",
+            Self::Attribute => "attribute",
         }
     }
 }
@@ -93,6 +105,13 @@ pub struct LoadedRules {
     pub(crate) files: Vec<RuleFile>,
 }
 
+impl LoadedRules {
+    /// The parsed /.lww rules loaded from the merge side.
+    pub fn rules(&self) -> &Rules {
+        &self.rules
+    }
+}
+
 /// Which side's `/.lww` decides.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RulesFrom {
@@ -109,6 +128,20 @@ pub enum Side {
     Ours,
     /// Theirs.
     Theirs,
+}
+
+/// The side a merge walks: its changes from the base name the serials to
+/// decide, and the result is built on the other side's tree. The result is
+/// the same either way, but for serial numbers and root ids.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WalkSide {
+    /// Ours.
+    Ours,
+    /// Theirs.
+    Theirs,
+    /// The side whose inode table differs less from the base's, ours on a
+    /// tie: a probe of both tables' branch pages chooses before the walk.
+    Smaller,
 }
 
 /// One merge request.
@@ -134,12 +167,19 @@ pub struct MergeInput<'a> {
     /// Recorded name bindings that name the changed inodes top down; without
     /// them, or when they cannot name every one, a breadth-first walk does.
     pub hints: Option<&'a dyn BindingHints>,
-    /// The side whose changes from the base name the paths to decide. Every
-    /// other path keeps that side's opposite, on which the result is built.
-    /// The decision at each path follows the same rules either way.
-    pub decide_from: Side,
+    /// The side whose changes from the base the merge walks; every other
+    /// serial keeps the opposite side's value, on which the result is built.
+    /// A decision is named on ours' tree where ours holds the serial, else on
+    /// theirs', so paths, `.lww` matches and conflicts do not depend on the
+    /// side walked; a bounded merge (the lane) names on the side it walks.
+    /// A walk of theirs that meets a case only a walk of ours decides as
+    /// today walks ours instead ([`MergeOutcome::walked`]). With
+    /// [`WalkSide::Smaller`], refused with a `bound`, a probe chooses.
+    pub decide_from: WalkSide,
     /// When set, a merge with more paths to decide is refused
-    /// `BoundedCapacityExceeded { what: "merge.bound" }` before any decision.
+    /// `BoundedCapacityExceeded { what: "merge.bound" }` before any decision;
+    /// set, the merge runs in the publication lane and merges text line by
+    /// line only within `MAXIMUM_TEXT_BYTES` (#1265).
     pub bound: Option<usize>,
 }
 
@@ -148,9 +188,10 @@ pub struct MergeInput<'a> {
 pub struct MergeOutcome {
     /// The merged root, with marker files where conflicts are.
     pub root: FilesystemRootId,
-    /// Conflicting paths, in path order.
+    /// Conflicting paths, in path order; at one path by kind with the
+    /// metadata conflicts (`mode`, then `attribute`) last, then hunks.
     pub conflicts: Vec<Conflict>,
-    /// `.lww` decisions, in path order.
+    /// `.lww` decisions, in path order; at one path by rule.
     pub lww: Vec<LwwDecision>,
     /// The rules the merge loaded and the paths the load resolved;
     /// `None` when it loaded none: its roots were equal, or it reused a
@@ -160,14 +201,19 @@ pub struct MergeOutcome {
     /// whether its bytes hold a complete marker block (#272): a retry
     /// decides an untouched one without reading it.
     pub verdicts: Vec<(ObjectId, bool)>,
-    /// Paths decided.
+    /// Changed serials decided, a walk of theirs that stopped for a walk of
+    /// ours included.
     pub decided: usize,
-    /// Sorted-tree work.
+    /// Sorted-tree work: the side probe's, a stopped walk's and the walk's.
     pub work: DifferenceWork,
     /// True when recorded bindings named the changed inodes.
     pub hinted: bool,
-    /// What naming from recorded bindings did, on both sides.
+    /// What naming from recorded bindings did, on both sides, a stopped
+    /// walk's included.
     pub naming: crate::compare::NamingWork,
+    /// The side the merge walked: the one chosen, or ours when a walk of
+    /// theirs walked ours instead; ours when nothing was walked.
+    pub walked: Side,
 }
 
 impl MergeOutcome {

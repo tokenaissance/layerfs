@@ -72,6 +72,7 @@ pub fn main(words: Vec<String>) -> ExitCode {
                             "no call `{family} {name}`; `layerfs help {family}` lists them{suggestion}"
                         ))
                     }
+                    None if family.starts_with('-') => wrong(options_first(&words)),
                     None => {
                         let names = layerfs_api::families().iter().map(|f| f.name);
                         let suggestion = match closest(family, names, 2) {
@@ -85,6 +86,31 @@ pub fn main(words: Vec<String>) -> ExitCode {
                 },
             }
         }
+    }
+}
+
+/// The refusal of a command line that starts with an option (`layerfs
+/// --caller me machine list`): options go after the call, so it shows the
+/// same words in that order when a family and its call follow.
+fn options_first(words: &[String]) -> String {
+    let first = &words[0];
+    let call_at = (1..words.len().saturating_sub(1)).find(|&at| {
+        let name = format!("{}.{}", words[at], words[at + 1].replace('-', "_"));
+        layerfs_api::find(&name).is_some()
+    });
+    match call_at {
+        Some(at) => {
+            let line: Vec<String> = (words[at..].iter().chain(&words[..at]))
+                .map(|word| crate::view::quote(word))
+                .collect();
+            format!(
+                "no command `{first}`; options go after the call: `layerfs {}`",
+                line.join(" ")
+            )
+        }
+        None => format!(
+            "no command `{first}`; options go after the call: `layerfs <family> <call> [arguments] [options]`"
+        ),
     }
 }
 
@@ -173,12 +199,11 @@ fn one(call: &layerfs_api::Call, words: &[String]) -> ExitCode {
         && args
             .get_text(layerfs_api::WITH)
             .is_some_and(|sections| sections.split(',').any(|section| section.trim() == "patch"));
-    let (progress, stream) = (switches.progress, switches.stream);
+    let progress = switches.progress;
     let is_term =
         std::io::stderr().is_terminal() && std::env::var_os("LAYERFS_PROGRESS_JSON").is_none();
     let mut last_progress_len = 0;
     let mut progress_clock = output::PhaseClock::default();
-    let mut stdout_error = None;
     let mut send = |event: SdkValue| {
         if progress && event.get("progress").is_some() {
             let mut err = std::io::stderr().lock();
@@ -206,21 +231,6 @@ fn one(call: &layerfs_api::Call, words: &[String]) -> ExitCode {
                 // else the call sends beside them
                 let _ = writeln!(err, "{}", layerfs_home::json::print(progress));
             }
-        } else if stream {
-            let bytes = match event.get("bytes") {
-                Some(SdkValue::Bytes(bytes)) => bytes.as_slice(),
-                Some(SdkValue::Text(text)) => text.as_bytes(),
-                _ => return,
-            };
-            match event.get_text("stream") {
-                Some("stdout") if stdout_error.is_none() => {
-                    stdout_error = std::io::stdout().lock().write_all(bytes).err();
-                }
-                Some("stderr") => {
-                    let _ = std::io::stderr().lock().write_all(bytes);
-                }
-                _ => {}
-            }
         }
     };
     let outcome = layerfs_api::call_cli_with_stop(
@@ -240,22 +250,30 @@ fn one(call: &layerfs_api::Call, words: &[String]) -> ExitCode {
     // sessions end before the process does; bounded, the result is ready
     layerfs_api::close();
     // `workspace exec` exits with the command's own code in every form
-    // (call surface 2.0); its result JSON is still printed, its readable
-    // form is the command's own output, and `--stream` wrote that itself
-    let exits = call.arg("stream").is_some();
+    // (call surface 2.0); its result JSON is still printed, and its
+    // readable form is the command's own output
+    let exits = call.name() == "workspace.exec";
     let value = match outcome {
         Err(refusal) => {
-            return crate::signals::answered(output::refusal(&refusal, switches.detail, text))
+            // a deferred `file apply` input that is not JSON is a wrong
+            // command line, as when the CLI reads it itself
+            if layerfs_api::take_input_not_json() {
+                let why = refusal
+                    .message
+                    .strip_prefix("the input is not JSON: ")
+                    .unwrap_or(&refusal.message);
+                return wrong_call(call, format!("stdin is not JSON: {why}"));
+            }
+            return crate::signals::answered(output::refusal(&refusal, switches.detail, text));
         }
         Ok(value) => value,
     };
-    let printed = match (exits, stream, text) {
-        (true, true, _) => stdout_error.map_or_else(|| std::io::stdout().flush(), Err),
-        (true, false, true) => view::exec(&value),
-        (false, _, true) if doctor => output::write_stdout(&output::doctor_text(&value)),
-        (false, _, true) if verify => output::write_stdout(&output::verify_text(&value)),
-        (false, _, true) => view::show(call, words, &value, patch),
-        (_, _, false) => output::write_result(&value, false, call.form),
+    let printed = match (exits, text) {
+        (true, true) => view::exec(&value),
+        (false, true) if doctor => output::write_stdout(&output::doctor_text(&value)),
+        (false, true) if verify => output::write_stdout(&output::verify_text(&value)),
+        (false, true) => view::show(call, words, &value, patch),
+        (_, false) => output::write_result(&value, false, call.form),
     };
     let command_exit = exits.then(|| value.get_int("exit_code")).flatten();
     let fail = fails(&value, call, switches.fail_on);

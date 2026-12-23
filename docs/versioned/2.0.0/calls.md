@@ -1,7 +1,7 @@
 # The calls
 
-> **Status:** Release candidate for LayerFS 2.0.0 (GitHub pre-release
-> [`v2.0.0-rc.2`](https://github.com/Ephemeral-AI-Lab/layerfs/releases/tag/v2.0.0-rc.2), source-only).
+> **Status:** Released for LayerFS 2.0.0 (GitHub release
+> [`v2.0.0`](https://github.com/Ephemeral-AI-Lab/layerfs/releases/tag/v2.0.0), source-only).
 
 Part of the [2.0.0 manual](README.md). The source is the one call table,
 one file per call under its family in
@@ -126,15 +126,15 @@ does not.
 | --- | --- | --- | --- |
 | the long form | `--detail` | `{ detail: true }` | `detail=True` |
 | sections | `--with platforms,tree` | `{ with: ["platforms", "tree"] }` | `with_=["platforms", "tree"]` |
-| the author | `--author agent-a` | `{ author: "agent-a" }` | `author="agent-a"` |
+| the caller | `--caller agent-a` | `{ caller: "agent-a" }` | `caller="agent-a"` |
 
-**Author.** Every call names who makes it (#1104): `--author <name>`, else
-the environment variable `LAYERFS_AUTHOR` (`export LAYERFS_AUTHOR=agent-a`
+**Caller.** Every call names who makes it (#1104): `--caller <name>`, else
+the environment variable `LAYERFS_CALLER` (`export LAYERFS_CALLER=agent-a`
 once per agent). A call without one is refused `InvalidInput` before any
-effect; so is an author that is empty, longer than 255 bytes or holds a
-control character. Every Commit a call makes records its author, and
-`commit get` and `commit list` answer it (`author`, null for a Commit made
-before #1104 and for a publication of main). The author is a label the
+effect; so is a caller that is empty, longer than 255 bytes or holds a
+control character. Every Commit a call makes records its caller, and
+`commit get` and `commit list` answer it (`caller`, null for a Commit made
+before #1104 and for a publication of main). The caller is a label the
 caller gives: it is never checked against anything and grants nothing.
 
 - A short key is one of two sorts: always there (`home`, `state`), or there
@@ -156,7 +156,7 @@ caller gives: it is never checked against anything and grants nothing.
   Pass it back as `cursor`. It carries the filters of the call that made it:
   a filter given again must be the same, and a cursor given to another call
   is refused `InvalidInput`. A page ends at `limit` items, or early past
-  64 KiB, with a cursor.
+  64 KiB (`home log`: 1 MiB of stored lines), with a cursor.
 - **State.** A thing's `state` is one of `ready`, `busy`, `stopped`,
   `blocked`, `broken` and `unknown`, each with its companion and no other:
   `busy` has `op { name, phase, started_at }`, `blocked` has
@@ -256,7 +256,7 @@ The tree's shape (written from the contract, not run):
   and the host machine's daemon this build would use (`matches` is null when either
   side cannot tell); the bundle's `source` is `runtime` (the build's own,
   `bundle/linux-<arch>/` beside the `bin/` the `layerfs` sits in) or
-  `env:LAYERFS_BUILD` (the build folder an internal setting names); there is no cache place. It reads `layerfs.json`, the
+  `env:LAYERFS_BUILD` (the build folder an internal setting names, read only by a program that sits in no build folder); there is no cache place. It reads `layerfs.json`, the
   folder's mode, `bundle.json`, the host machine's record and the daemon
   file, and changes nothing. The answer has no `warnings` list any more:
   what is wrong with a bundle, a daemon or the folder's mode is the home
@@ -329,6 +329,15 @@ The tree's shape (written from the contract, not run):
   gone, with no alias. A row's `at`, `ms`, `lines`, `has_more`
   and `next` became `logged_at`, `duration_ms`, `items` and `next_cursor`.
   The home's layout and settings are in [the home](home.md).
+- `home log` filters by Store (`--store S`: calls that named the Store or
+  one of its projects, removed ones included), by write class (`--writes`:
+  calls made to change state, refused ones too), and leaves
+  calls out (`--not-by callers` and `--not-tag T`, both repeatable;
+  `--untagged` keeps only untagged calls). A page holds `--limit` lines and
+  ends early, with a `next_cursor`, only past 1 MiB of stored lines (it was
+  64 KiB). Each call's write class is `form.writes` in
+  `layerfs help --json` and Node's `table`
+  ([home.log](../../architecture/api/sdk/home.md#homelog)).
 
 ```console
 $ layerfs home log --limit 5
@@ -461,6 +470,11 @@ includes binary files, empty directories, `.git`, ignored files, symlinks,
 permission bits and nanosecond `mtime` where the host supports them. Host
 name/case collisions are `Conflict`, rather than silent overwrites.
 
+`--path P` exports only one folder, file or symlink of the pinned tree, with
+the same fidelity: a folder becomes the destination folder, a file or
+symlink becomes the destination itself (which must then be absent). A
+missing path is `NotFound`; a hidden one is refused like a read of it.
+
 For an existing build target, add `--build-against <id>` with the Commit
 or Layer that fed that target. Use `build_against` in Node options and MCP
 tool input. The export gives changed files fresh mtimes, keeps the
@@ -565,7 +579,8 @@ publication answers as a Commit. Every id in an answer is the full id.
   when the destination gains no new or changed file contents, keeping the
   incoming node's metadata. A divergent merge or a content-changing advance
   writes one merge Commit. New and
-  content-changed files take the merge time. When `branch` already holds
+  content-changed files take the merge time; a file with the same bytes and
+  a folder with the same listing keep the destination's time. When `branch` already holds
   `from`, a merge in place answers `unchanged`. `--into NEW` writes the result to a new
   Branch and leaves `branch` as it is (1.1.0's form). `--expected C`
   refuses `Conflict` unless `branch`'s head is `C`, its `commit` being the
@@ -581,7 +596,9 @@ publication answers as a Commit. Every id in an answer is the full id.
   ("merged", "fast_forward" or "unchanged"), branch, parent, second_parent,
   merge_base, root, units, units_count`.
 - **`publish`** publishes the Branch's head, or with `--at` one Commit of
-  its history (a Commit `main` already holds answers `unchanged`).
+  its history (a Commit `main` already holds answers `unchanged`, as does
+  one whose only changes are times: a file with the same bytes and a folder
+  with the same listing keep `main`'s time).
   `--expected C` refuses `Conflict` unless `main`'s head is `C`; without it
   the call is refused `Conflict` when `main` gained a publication since the
   Branch forked (merge `main` in and publish again), and `--force` publishes
@@ -629,7 +646,7 @@ $ layerfs branch remove shop/api merged
 - **`list`** starts at the Branch's head, or at `--at` (`NotFound` when it
   is not in the Branch's history). A row's short form is `{ commit }`, with
   `message`, `message_truncated` (the message is cut at 128 characters in a
-  list; `get` answers it whole), `author` (who made the Commit, #1104) and
+  list; `get` answers it whole), `caller` (who made the Commit, #1104) and
   `source_branch` (a publication's Branch) when they are set. The long form adds `branch, parent, second_parent,
   base, root, via, created_at, merged_from, source_commit, size,
   new_canonical_bytes, new_stored_bytes, new_metadata_bytes`. `via` is how
@@ -640,7 +657,7 @@ $ layerfs branch remove shop/api merged
   Branch moves on, and is `NotFound` once that Commit is gone.
 - **`get`** reads one Commit of the project, in one Store call, without
   naming its Branch; `--branch B` refuses `NotFound` unless the Commit is in
-  `B`'s history. Short: `{ branch, parent, message, author }`, each when it is set.
+  `B`'s history. Short: `{ branch, parent, message, caller }`, each when it is set.
   The long form has the list row's keys (no `message_truncated`) and
   `displaced`, `overwritten` (the paths a merge took from the side with the
   later write, the first 20), `overwritten_count` (only when that list was
@@ -649,7 +666,12 @@ $ layerfs branch remove shop/api merged
   from is a Branch's fork point, a Commit's parent, the base of a Branch's
   first Commit, and for `main`'s first publication the empty tree (every
   path `added`). `--path P` keeps only `P` and what is under it. A row's
-  short form is `{ path, change }` (`added`, `removed`, `modified`, …);
+  short form is `{ path, change }` (`added`, `removed`, `modified`,
+  `mtime` when only the modification time differs: the same inode, kind,
+  content and mode, as a saved `touch` or two merges of the same sides
+  leave; or `identity` when the same kind, content and mode are in a new
+  inode, as a file saved through a rename by git or an editor leaves,
+  #1233);
   its long form adds `type`, `content`, `metadata` and `identity` (which of
   them differ), and `metadata_fields`, the saved metadata that differs
   (`mode`, `mtime`). `--with patch` adds each changed text file's lines as
@@ -1342,11 +1364,12 @@ path form of the handle is gone: `<sandbox>:/path` is refused
   first 20) and `overwritten_count` past those; long: `outcome`, `branch`,
   `parent` (the Commit before it, or for a Branch's first Commit the
   Layer it was forked at; null when unchanged), `root`, `message`,
-  `created_at`, `merged_from`, `displaced`. A change to a modification
-  time alone (`touch`) is shown in the mount until unmount but not saved:
-  with nothing else to commit the answer is `unchanged: true`
-  (STORAGE_BATCH_SPEC §4.8; layerfs-project#280); a Commit that also
-  changes the bytes or mode saves the time with them.
+  `created_at`, `merged_from`, `displaced` and `timings`: where the
+  Commit's time went, in microseconds (`total_us`; `phases`, one after
+  another; `producer`, `save` and `background`, at the same time).
+  A change to a modification
+  time alone (`touch`) is saved like any other change
+  (layerfs-project#387).
   `--expected C` refuses `Conflict` unless the Branch's head is `C`, a
   Commit id or a prefix of 8 or more of its characters resolved as
   `commit get` resolves it (a prefix several Commits start with is
@@ -1384,9 +1407,10 @@ path form of the handle is gone: `<sandbox>:/path` is refused
   write the Workspace refused) does not fail the status: its message is the
   long form's `drain`. A machine that is not ready refuses it `Unavailable` with
   `fix: layerfs machine start <machine>` (any call routed to a machine whose
-  worker is not running carries that fix, and so does a worker of another
-  build: "`<m>` runs build `<old>`; `layerfs machine start <m>` with this
-  CLI replaces it (closes its Sandboxes)"); it starts no machine.
+  worker is not running carries that fix; a worker of another build is
+  refused with no fix: "`<m>` runs build `<old>`, this CLI build `<new>`;
+  `layerfs machine start <m>` with the CLI you mean to use replaces the
+  worker and closes `<m>`'s Sandboxes"); it starts no machine.
 - `changes` lists what `status` would, page by page: `items` of
   `{path, change}` (and `type: "dir"`), and `next_cursor` until every
   overlay row was read. A page reads at most `limit` rows (1 to 1000,

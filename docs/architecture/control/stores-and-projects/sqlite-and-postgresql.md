@@ -34,7 +34,10 @@ its own operation; on a host with no such machine every move is
 ([`move_phases.rs`](../../../../control/crates/layerfs-store/src/backend/sqlite/move_phases.rs)).
 
 ```text
- check     record unblocked; sides (unchanged when already on machine); InUse
+ check     record unblocked; sides (unchanged when already on machine: on a
+           worker, the Entries step there first, which writes the project
+           entries a move before it left out; a stopped worker Unavailable,
+           a failed step refuses); InUse
            (leases, Sandboxes) under the Store lock; both executors reached
            (stopped -> Unavailable); target Stat: no file there (Exists), free >= bytes + WAL +
            max(1 GiB, bytes/10) (Capacity, detail {needed, free});
@@ -47,6 +50,9 @@ its own operation; on a host with no such machine every move is
  record    incomplete SQLite project records without an `op` are completed
            read-only from the local `store.sqlite` (`restored::complete_existing`),
            best effort: each one left incomplete is a line of log/repair.jsonl;
+           on a worker target, the Entries step writes the project entries
+           the worker keeps (best effort the same way: each project left,
+           or a failed step, is a line of log/repair.jsonl);
            record names the new machine; last_transfer {.., retired:false};
            leftovers appends {kind: "store_copy", on: from, by: op.id, at}
  retire    stop read a last time -> delete the source's copy (Retire here,
@@ -65,12 +71,13 @@ its own operation; on a host with no such machine every move is
 | `Verify`, `Install` | compare the copy with the snapshot; rename it into place (0600) | same |
 | `Retire` | delete a copy the record does not name | same |
 | `Remove` | delete the Store's whole directory on the machine | same |
+| `Entries` | on a worker: the project entries it keeps beside the Store (`store/<s>/project/<p>/record.json`, which a Sandbox there and the doctor's `project.manifest` read), rebuilt from the Store file it holds by the record sent with the step (`restored::write_entries`, the restore's rebuild): one complete record per project the Store lists with a `main` Branch, written only where missing or incomplete (a new one without `created`, as the worker's own Init writes it, so a Sandbox call's record merges into it), nothing removed; answers `{ written, left }`. Before it only `project init` and a Workspace mount there (the Sandbox route writes the caller's record when the worker has none) wrote them, so a Store moved to a machine had none there until a mount | same, [`restored.rs`](../../../../control/crates/layerfs-store/src/data/project/record/restored.rs) |
 
 Steps run in the caller's process for the host machine and in the machine's worker
 (`store.file`, decoded once into `StepFrame`) for every other machine.
 Paths come from the root and the Store's name only. `Create`, `Snapshot`,
-`Stage`, `Unstage`, `Write`, `Verify`, `Install`, `Retire` and `Remove`
-serialize per Store on `store/.<s>.steps.lock` (`120 s` wait, `Unavailable`),
+`Stage`, `Unstage`, `Write`, `Verify`, `Install`, `Retire`, `Remove` and
+`Entries` serialize per Store on `store/.<s>.steps.lock` (`120 s` wait, `Unavailable`),
 removed by `Remove` and `store.remove`; a local `Retire` (a source copy in
 this home retired after a move, or a leftover cleaned) keeps it, as it keeps
 the Store's folder and records. `store.remove` takes the step lock with no
@@ -160,12 +167,15 @@ both; no machine has an address or a login of its own.
    sqlite record              Exists
    PostgreSQL record          update: user/password given or saved; the
                               server must hold the same binding; record
-                              and password written     outcome updated
+                              and password written; then projects in the
+                              schema with no record here --> project
+                              records (record re-read under the home
+                              lock; none if it changed)  outcome updated
 ```
 
 | Call | Does | Refusals | Source |
 | --- | --- | --- | --- |
-| `store.connect` | records the database as a Store in the fixed `layerfs` schema: the URL exactly as given (an address alone: no user or password), `user`, schema, `synchronous_commit`, binding, a cursor key of this home's own, no machine; the password goes to the home's secrets as kind `login` under the Store's name. Before it writes a new Store's password and record, under the home lock, a `store/<s>/` with no record is swept and refused as `store.create` does (a killed new-Store restore's leftovers removed, other project records `Exists`), so a connected Store never takes project records over that its schema does not list. A new Store's schema that does not open is not connected, except one of an older format `store upgrade` brings forward (PostgreSQL 3, #804): it is recorded with its login and no project records, and the open's `OldStore` refusal answered (`Unsupported`, fix `layerfs store upgrade <s>`), so that fix finds the Store; the upgrade then records its projects. On a connected Store it changes the address, user, password or `synchronous_commit`, an omitted user or password keeping the saved one; the result is checked from this process against the same binding, and a new address, user or password then from each attached machine (`check_from`; one that fails refuses `Conflict` with `machines` and a detach `fix`), before the record and password are written, and the Store's open connections in this process are closed. `dry_run` makes the checks only and answers `tested` (`here`, `machines`); every refused check names its `step` | `InvalidInput`, `Exists`, `Unavailable`, `Denied`, `Conflict`; `Unsupported` (`OldStore`) for an older schema, recorded when `store upgrade` brings it forward | [`connect.rs`](../../../../control/crates/layerfs-store/src/backend/postgresql/connect.rs), [`src/admin/with_users.rs`](../../../../control/crates/layerfs-store/src/admin/with_users.rs) `connect` |
+| `store.connect` | records the database as a Store in the fixed `layerfs` schema: the URL exactly as given (an address alone: no user or password), `user`, schema, `synchronous_commit`, binding, a cursor key of this home's own, no machine; the password goes to the home's secrets as kind `login` under the Store's name. Before it writes a new Store's password and record, under the home lock, a `store/<s>/` with no record is swept and refused as `store.create` does (a killed new-Store restore's leftovers removed, other project records `Exists`), so a connected Store never takes project records over that its schema does not list. A new Store's schema that does not open is not connected, except one of an older format `store upgrade` brings forward (PostgreSQL 3, #804): it is recorded with its login and no project records, and the open's `OldStore` refusal answered (`Unsupported`, fix `layerfs store upgrade <s>`), so that fix finds the Store; the upgrade then records its projects. On a connected Store it changes the address, user, password or `synchronous_commit`, an omitted user or password keeping the saved one; the result is checked from this process against the same binding, and a new address, user or password then from each attached machine (`check_from`; one that fails refuses `Conflict` with `machines` and a detach `fix`), before the record and password are written, and the Store's open connections in this process are closed; then the projects its schema holds that this home has no record of (made by another home since, #1372) are recorded and answered as `projects`, as a first connect records them, over one read session and with the Store's record re-read under the home lock; a schema of an older format `store upgrade` brings forward records none, and any other failure there refuses the connect with the update saved. `dry_run` makes the checks only and answers `tested` (`here`, `machines`); every refused check names its `step` | `InvalidInput`, `Exists`, `Unavailable`, `Denied`, `Conflict`; `Unsupported` (`OldStore`) for an older schema, recorded when `store upgrade` brings it forward | [`connect.rs`](../../../../control/crates/layerfs-store/src/backend/postgresql/connect.rs), [`src/admin/with_users.rs`](../../../../control/crates/layerfs-store/src/admin/with_users.rs) `connect` |
 | `store.disconnect` | forgets the Store, its saved password and its attachments; its data stays | `InvalidInput` for sqlite (`store remove`); `InUse` while leased or a Sandbox uses it | same |
 | `store.attach <s> --machine <m>` | checks the Store from the machine with the saved URL and login (in this process on a locally executing machine, else through the worker's `store.reach`): the server answers, its schema holds this Store, and the role has what a Sandbox's reads and writes need (the schema's `USAGE` and `CREATE`, the database's `TEMP`, each table's and sequence's privileges; never what only a compaction needs, which `store compact` checks itself); the machine's platform must run PostgreSQL Sandboxes. Only then is `<m>` added to the record's `attached` list and its reach recorded; an attached machine is checked again (`checked`). `dry_run` checks, takes no lock and records nothing (`tested`); a refused check names its `step` and `machine` | `InvalidInput` (sqlite), `NotFound`, `Unsupported`, `Unavailable`, `Denied`, `Conflict` | [`check.rs`](../../../../control/crates/layerfs-store/src/backend/postgresql/check.rs) `attach`, [`src/admin/with_users.rs`](../../../../control/crates/layerfs-store/src/admin/with_users.rs) `attach` |
 | `store.detach <s> --machine <m>` | removes `<m>` from `attached` and forgets its reach, under the home lock and the Store's, once no Sandbox of the Store's projects is on it | `InUse` (counted and named, with the removals as `fix`), `NotFound` (not attached), `InvalidInput` | [`check.rs`](../../../../control/crates/layerfs-store/src/backend/postgresql/check.rs) `detach`, [`inventory.rs`](../../../../control/crates/layerfs-sandbox/src/status/inventory.rs) `store_idle_on` |

@@ -65,11 +65,12 @@ pub const REFRESH: &str = "LAYERFS_NFS_REFRESH";
 
 /// One mode-preserving chmod of each path below `root`, through the host's
 /// NFS client, in order and at most once each. A symbolic link (chmod would
-/// follow it), a path that is gone and a path that now names another inode
-/// than its serial are skipped. Each chmod asks the mode the client shows
-/// and is marked with exactly that mode first, so the export answers it
-/// without a change; a client chmod to another mode is still applied, and
-/// stays (see `layerfs_nfs::kernel::refresh`). Stops when the export is gone.
+/// follow it), a path that is gone and a path whose inode number is not its
+/// serial's `fileid` (it names another inode) are skipped. Each chmod asks
+/// the mode the client shows and is marked with exactly that mode first, so
+/// the export answers it without a change; a client chmod to another mode is
+/// still applied, and stays (see `layerfs_nfs::kernel::refresh`). Stops when
+/// the export is gone.
 fn refresh(root: &std::path::Path, refresher: &layerfs_nfs::Refresher, paths: &[(u64, PathBuf)]) {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     for (serial, path) in paths {
@@ -77,7 +78,7 @@ fn refresh(root: &std::path::Path, refresher: &layerfs_nfs::Refresher, paths: &[
         let Ok(metadata) = std::fs::symlink_metadata(&path) else {
             continue;
         };
-        if metadata.file_type().is_symlink() || metadata.ino() != *serial {
+        if metadata.file_type().is_symlink() || Some(metadata.ino()) != refresher.fileid(*serial) {
             continue;
         }
         let mode = metadata.mode() & 0o7777;
@@ -509,9 +510,10 @@ impl Service {
                     })),
                     evidence: Box::new(()),
                     forced: None,
+                    helper_ended: false,
                 })));
             }
-            Ran::Busy(detail) | Ran::Failed(detail) => {
+            Ran::Busy(detail) | Ran::Failed(detail) | Ran::Signaled(detail) => {
                 let released = server.stop();
                 remove(&directory);
                 drop(std::fs::remove_dir(serving.spill_root()));
@@ -552,6 +554,7 @@ impl Service {
                 exported: None,
                 evidence: Box::new((failure, mount, released, revoke)),
                 forced: None,
+                helper_ended: false,
             })),
         }
     }
@@ -583,7 +586,10 @@ impl Service {
                     .run(helper, server.local_addr().port(), &directory)
                 {
                     Ran::Done => {}
-                    Ran::Busy(detail) | Ran::Failed(detail) | Ran::Interrupted(detail, _) => {
+                    Ran::Busy(detail)
+                    | Ran::Failed(detail)
+                    | Ran::Signaled(detail)
+                    | Ran::Interrupted(detail, _) => {
                         return Err(kernel_failure(ControlCode::Failed, "commit:flush", detail))
                     }
                 }
@@ -685,6 +691,7 @@ impl Service {
         prior: Activity,
     ) -> Result<Success, Failure> {
         let (helper, ran) = self.detach_helper(export_guard.exported(), |m| &m.unmount);
+        let helper_ended = ran.answered();
         match ran {
             Ran::Done => {}
             Ran::Busy(detail) => {
@@ -696,9 +703,9 @@ impl Service {
                     format!("client reported the mount busy; no terminal effect: {detail}"),
                 ));
             }
-            Ran::Failed(_) | Ran::Interrupted(..)
+            Ran::Failed(_) | Ran::Signaled(_) | Ran::Interrupted(..)
                 if self.detached_export(export_guard.exported(), helper.as_ref(), &ran) => {}
-            Ran::Failed(detail) | Ran::Interrupted(detail, _) => {
+            Ran::Failed(detail) | Ran::Signaled(detail) | Ran::Interrupted(detail, _) => {
                 let exported = export_guard.disarm();
                 return Err(self.keep_export(
                     token,
@@ -706,6 +713,7 @@ impl Service {
                     format!("client unmount: {detail}"),
                     exported,
                     None,
+                    helper_ended,
                 ));
             }
         }
@@ -760,6 +768,7 @@ impl Service {
                         adopted,
                     },
                     forced,
+                    false,
                 ))
             }
         };
@@ -776,6 +785,7 @@ impl Service {
                     exported: None,
                     evidence: Box::new((failure, mount, released)),
                     forced,
+                    helper_ended: false,
                 },
             ));
         }
@@ -857,16 +867,17 @@ impl Service {
             };
             let mut export_guard = ExportGuard::new(self, token, exported, Some(panic_facts));
             let (helper, ran) = self.detach_helper(export_guard.exported(), |m| &m.force);
+            let helper_ended = ran.answered();
             match ran {
                 Ran::Done => {}
-                Ran::Busy(_) | Ran::Failed(_) | Ran::Interrupted(..)
+                Ran::Busy(_) | Ran::Failed(_) | Ran::Signaled(_) | Ran::Interrupted(..)
                     if self.detached_export(export_guard.exported(), helper.as_ref(), &ran) => {}
                 other => {
                     let (detach, detail) = match other {
                         Ran::Busy(detail) => (DetachDisposition::Busy, detail),
-                        Ran::Failed(detail) | Ran::Interrupted(detail, _) => {
-                            (DetachDisposition::Failed, detail)
-                        }
+                        Ran::Failed(detail)
+                        | Ran::Signaled(detail)
+                        | Ran::Interrupted(detail, _) => (DetachDisposition::Failed, detail),
                         Ran::Done => unreachable!(),
                     };
                     facts.detach = detach;
@@ -877,6 +888,7 @@ impl Service {
                         format!("forced client unmount: {detail}"),
                         exported,
                         Some(facts),
+                        helper_ended,
                     ));
                 }
             }

@@ -15,7 +15,8 @@ use crate::store::{CommitError, Store};
 use layerfs_content::{
     filesystem::FilesystemRootId,
     merge::{
-        merge_roots, stamp_branch_merge, stamp_publication, MergeInput, MergeUnit, RulesFrom, Units,
+        merge_roots, stamp_branch_merge, stamp_publication, MergeInput, MergeTimeContext,
+        MergeUnit, RulesFrom, Units,
     },
 };
 use layerfs_history::{
@@ -240,7 +241,7 @@ pub struct Merge<'a> {
     /// The merge Commit's message.
     pub message: Option<&'a str>,
     /// Who makes the merge Commit (#1104).
-    pub author: Option<&'a str>,
+    pub caller: Option<&'a str>,
     /// The merge units (#352 F-057).
     pub units: &'a [MergeUnit],
 }
@@ -400,8 +401,8 @@ fn merge_inner(store: &Arc<Store>, stack: &LayerStackRecord, merge: &Merge<'_>) 
     let ours = derive(ln, left_root)?;
     let theirs = derive(rn, FilesystemRootId(root(store, rn)?))?;
     let mut decided = Vec::new();
-    let (candidate, decisions) = if newer.is_some() {
-        (theirs, Vec::new())
+    let (candidate, decisions, merge_base_root, merge_rules) = if newer.is_some() {
+        (theirs, Vec::new(), None, None)
     } else {
         let base_root = derive(base_node, FilesystemRootId(root(store, base_node)?))?;
         let labels = [
@@ -433,7 +434,7 @@ fn merge_inner(store: &Arc<Store>, stack: &LayerStackRecord, merge: &Merge<'_>) 
             policy,
             capacities: &capacities,
             hints: Some(&hints),
-            decide_from: layerfs_content::merge::Side::Ours,
+            decide_from: layerfs_content::merge::WalkSide::Smaller,
             bound: None,
         };
         let merged = crate::telemetry::timed("branch.merge", |timing| {
@@ -451,7 +452,7 @@ fn merge_inner(store: &Arc<Store>, stack: &LayerStackRecord, merge: &Merge<'_>) 
         let (merged, scratch) = merged.map_err(args::failed)?;
         let merged = merged.map_err(|error| match (hints.failure.take(), scratch) {
             (Some(failure), _) => history(failure),
-            (None, Some(failure)) => args::failed(failure),
+            (None, Some(failure)) => args::merge_failure(failure),
             (None, None) => args::content(error),
         })?;
         store.note_merge(&merged);
@@ -459,10 +460,26 @@ fn merge_inner(store: &Arc<Store>, stack: &LayerStackRecord, merge: &Merge<'_>) 
         if !merged.clean() {
             // Nothing is created: the unfinished Save is dropped.
             drop(save);
+            // a rule whose trailing `# note` is part of its pattern most
+            // likely matched nothing: say so where its absence shows (#1149)
+            let commented = (merged.rules.as_ref())
+                .map(|loaded| loaded.rules().trailing_comments())
+                .unwrap_or_default();
+            let hint = match commented.as_slice() {
+                [] => String::new(),
+                [pattern, rest @ ..] => format!(
+                    "; /.lww rule `{pattern}`{} holds a `#` after whitespace, which is part of \
+                     its pattern: a comment must be a whole line",
+                    match rest.len() {
+                        0 => String::new(),
+                        more => format!(" and {more} more"),
+                    }
+                ),
+            };
             return Err(refuse(
                 "Conflict",
                 format!(
-                    "{left} + {right} conflict in {} file(s); nothing changed",
+                    "{left} + {right} conflict in {} file(s); nothing changed{hint}",
                     merged.conflicts.len()
                 ),
                 SdkValue::map([
@@ -486,6 +503,10 @@ fn merge_inner(store: &Arc<Store>, stack: &LayerStackRecord, merge: &Merge<'_>) 
                     ),
                     ("lww", lww),
                     (
+                        "lwwComments",
+                        SdkValue::List(commented.iter().map(|p| SdkValue::text(*p)).collect()),
+                    ),
+                    (
                         "conflictsTruncated",
                         SdkValue::Bool(layerfs_protocol::sdk::conflicts_truncated(
                             &merged.conflicts,
@@ -503,13 +524,20 @@ fn merge_inner(store: &Arc<Store>, stack: &LayerStackRecord, merge: &Merge<'_>) 
                 ]),
             ));
         }
-        (merged.root, merged.lww)
+        (merged.root, merged.lww, Some(base_root), merged.rules)
     };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(args::failed)?;
     let time_ms = i64::try_from(now.as_millis()).map_err(args::failed)?;
     let time = (time_ms / 1000, now.subsec_nanos());
+    let merge_ctx = merge_base_root.map(|base| MergeTimeContext {
+        base,
+        theirs,
+        derived: merge_rules
+            .as_ref()
+            .map(layerfs_content::merge::LoadedRules::rules),
+    });
     let (stamped, scratch) = crate::telemetry::timed("branch.merge.time", |timing| {
         store.merge_records(|records| {
             stamp_branch_merge(
@@ -518,6 +546,7 @@ fn merge_inner(store: &Arc<Store>, stack: &LayerStackRecord, merge: &Merge<'_>) 
                 ours,
                 candidate,
                 time,
+                merge_ctx,
                 records,
                 timing,
             )
@@ -525,13 +554,18 @@ fn merge_inner(store: &Arc<Store>, stack: &LayerStackRecord, merge: &Merge<'_>) 
     })
     .map_err(args::failed)?;
     let stamped = stamped.map_err(|error| match scratch {
-        Some(failure) => args::failed(failure),
+        Some(failure) => args::merge_failure(failure),
         None => args::content(error),
     })?;
     if newer.is_some() && !stamped.content_changed {
         drop(save);
         return reuse(rn, ln, false);
     }
+    let time_ms = stamped
+        .stamped_time
+        .0
+        .saturating_mul(1000)
+        .saturating_add(i64::from(stamped.stamped_time.1 / 1_000_000));
     let merged_root = stamped.root;
     let lww = layerfs_protocol::sdk::lww(&decisions);
     let lww_truncated = layerfs_protocol::sdk::lww_truncated(&decisions);
@@ -592,7 +626,7 @@ fn merge_inner(store: &Arc<Store>, stack: &LayerStackRecord, merge: &Merge<'_>) 
             message: Some(
                 message.map_or_else(|| format!("Merge {left} and {right}"), str::to_owned),
             ),
-            author: merge.author.map(str::to_owned),
+            caller: merge.caller.map(str::to_owned),
             lww: decisions,
             units: units.to_vec(),
             statistics: layerfs_history::CommitStatistics {
@@ -834,7 +868,7 @@ fn publication_root(
     })
     .map_err(args::failed)?;
     let stamped = stamped.map_err(|error| match scratch {
-        Some(failure) => args::failed(failure),
+        Some(failure) => args::merge_failure(failure),
         None => args::content(error),
     })?;
     let saved = save.finish().map_err(args::failed)?;

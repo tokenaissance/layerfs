@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 type Result<T> = std::result::Result<T, SdkRefusal>;
 
 /// `workspace.mount(project, branch, { sandbox, host, path, name,
-/// writeback })`.
+/// writeback, allow_other })`.
 #[derive(Clone, Debug, Default)]
 pub struct MountRequest {
     /// The project, `<store>/<project>`.
@@ -39,10 +39,17 @@ pub struct MountRequest {
     /// Mount it with the kernel's writeback cache; the daemon refuses it
     /// `Unsupported` where it cannot serve it.
     pub writeback: bool,
+    /// A host mount with `allow_other` (#1207), so identities other than
+    /// the caller's (WSL's `\\wsl.localhost` server among them) enter under
+    /// kernel permission checks; the daemon refuses it `Unsupported` off
+    /// the `fuse-user` route or when `/etc/fuse.conf` does not allow it.
+    pub allow_other: bool,
     /// End the Store's daemon in that Sandbox, closing its Workspaces, when
     /// it gave no answer in time (busy, one-root §3.4a) or, in a host mount,
     /// runs another build and serves Workspaces (§3.4).
     pub force: bool,
+    /// The call's caller, kept in the Workspace's record.
+    pub caller: Option<String>,
 }
 
 /// A Workspace just mounted.
@@ -113,7 +120,10 @@ pub struct CommitRequest {
     /// more of its characters, resolved in the Store (F-hist's resolver).
     pub expected: Option<String>,
     /// Who makes the Commit (#1104).
-    pub author: Option<String>,
+    pub caller: Option<String>,
+    /// Whether the call asked for its long form, whose `timings` a traced
+    /// Commit answers (layerfs-project#343).
+    pub detail: bool,
     /// The project a folder scope binds the call to (D4): the side that
     /// keeps the Workspace's record refuses one of another project.
     pub scope: Option<String>,
@@ -193,11 +203,13 @@ pub fn mount(home: &Path, events: &mut Events<'_>, request: &MountRequest) -> Re
     let home = home.to_path_buf();
     let project = request.project.as_str();
     let branch = request.branch.as_deref().unwrap_or("");
-    // every suggested mount keeps the caller's writeback choice
-    let flag = if request.writeback {
-        " --writeback"
-    } else {
-        ""
+    // every suggested mount keeps the caller's writeback and allow_other
+    // choices
+    let flag = match (request.writeback, request.allow_other) {
+        (false, false) => "",
+        (true, false) => " --writeback",
+        (false, true) => " --allow-other",
+        (true, true) => " --writeback --allow-other",
     };
     // a host mount (H-2): its refusals before any effect, then the
     // built-in environment, made on first use
@@ -294,9 +306,11 @@ pub fn mount(home: &Path, events: &mut Events<'_>, request: &MountRequest) -> Re
         branch: request.branch.clone(),
         name: Some(named.as_str().to_owned()),
         writeback: request.writeback,
+        allow_other: request.allow_other,
         workspaces: Some(k),
         target,
         force: request.force,
+        caller: request.caller.clone(),
     };
     // a daemon that gave no answer in time (one-root §3.4a): the same
     // mount again is the fix; its message says `--force` closes them
@@ -349,6 +363,10 @@ pub fn mount(home: &Path, events: &mut Events<'_>, request: &MountRequest) -> Re
         sandbox: name.to_owned(),
         at: WorkspaceAt::Name(named),
     };
+    layerfs_home::log::calls::note_workspace(&ws.to_string());
+    if let Some(id) = mounted.get_text("id") {
+        layerfs_home::log::calls::note_workspace_id(id);
+    }
     Ok(Mounted {
         ws: ws.to_string(),
         answer: mounted,
@@ -468,10 +486,15 @@ pub(crate) fn at(
     // its Workspace records are (#535 G4)
     if forwarded && exec {
         let (found, kept) = crate::route::direct::exec_directory(&home, &record, ws.at.as_str())?;
+        if let Some(id) = kept.id() {
+            layerfs_home::log::calls::note_workspace_id(id);
+        }
         path = found;
         directory = Some(path.clone());
         workspace = Some(kept);
     }
+    layerfs_home::log::calls::note_workspace(&ws.to_string());
+    layerfs_home::log::calls::note_sandbox(record.name());
     Ok(At {
         home,
         record,
@@ -512,7 +535,8 @@ pub fn commit(home: &Path, events: &mut Events<'_>, request: &CommitRequest) -> 
         path: Some(at.path.clone()),
         force: request.force,
         expected: request.expected.clone(),
-        author: request.author.clone(),
+        caller: request.caller.clone(),
+        detail: request.detail,
     };
     changing(events, at, call, request.message.clone())
 }

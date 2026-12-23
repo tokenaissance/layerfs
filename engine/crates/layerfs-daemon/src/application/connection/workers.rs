@@ -491,25 +491,12 @@ impl Application {
                     }
                 }
                 InitialRecord::Control(call) => {
-                    // Write bodies a call declares follow its record; no call
-                    // here reads them, so they are dropped before the answer.
-                    let bodies = super::bodies::Bodies::of(&call.request, &mut connection.receive);
                     let (outcome, diagnostic_error, telemetry) =
                         if matches!(call.request, Request::Observed { .. }) {
                             self.observed_control(&call, slot, ticket.class)
                         } else {
                             (self.control(&call, ticket.class), None, None)
                         };
-                    if let Err(cause) = bodies.finish() {
-                        return Err(ConnectionFailure {
-                            slot,
-                            received: None,
-                            original: None,
-                            cause: ApplicationError::Channel(cause),
-                            fence_error: None,
-                            diagnostic_error,
-                        });
-                    }
                     let session_end =
                         matches!(call.request, Request::EndSession) && outcome.is_ok();
                     let reserved_refusal = ticket.class == SlotClass::Reserved
@@ -528,6 +515,7 @@ impl Application {
                         && !reserved_refusal;
                     let ready = reported_ready(&outcome);
                     let committed = committed_token(&call.request);
+                    let frees = frees_memory(&call.request);
                     let served = match crate::workspace::answer_call(
                         &mut connection,
                         call,
@@ -543,6 +531,9 @@ impl Application {
                             if let Some(token) = committed {
                                 self.reclaim_after_commit(token);
                             }
+                            if frees {
+                                self.quiet.note();
+                            }
                             return Err(ConnectionFailure {
                                 slot,
                                 received: None,
@@ -555,6 +546,9 @@ impl Application {
                     };
                     if let Some(token) = committed {
                         self.reclaim_after_commit(token);
+                    }
+                    if frees {
+                        self.quiet.note();
                     }
                     if let Some(error) = diagnostic_error {
                         return Err(ConnectionFailure {
@@ -847,6 +841,16 @@ fn committed_token(request: &Request) -> Option<layerfs_protocol::daemon::Worksp
         Request::Commit(control) => Some(control.token),
         Request::Observed { request, .. } => committed_token(request),
         _ => None,
+    }
+}
+
+/// Whether `request` is a Commit or an unmount, after which the daemon
+/// process gives freed heap memory back once quiet (layerfs-project#352).
+fn frees_memory(request: &Request) -> bool {
+    match request {
+        Request::Commit(_) | Request::Unmount(_) | Request::ForceUnmount { .. } => true,
+        Request::Observed { request, .. } => frees_memory(request),
+        _ => false,
     }
 }
 

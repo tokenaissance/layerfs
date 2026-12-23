@@ -4,6 +4,9 @@ mod fixture;
 #[path = "../../../../../engine/crates/layerfs-daemon/tests/support/gate/held_writer.rs"]
 mod held_writer;
 #[allow(dead_code)]
+#[path = "../support/serve.rs"]
+mod serve;
+#[allow(dead_code)]
 #[path = "../../../../../engine/crates/layerfs-daemon/tests/support/install/host.rs"]
 mod support;
 use layerfs_daemon::workspace::Service;
@@ -61,11 +64,10 @@ fn serve(
     let (channel, worker) = support::pair(move |connection| {
         let mut count = 0;
         loop {
-            let served = service
-                .serve_one(connection, |save, _, snapshot| {
-                    fixture::construct(save, snapshot, tag.load(Ordering::Acquire), policy)
-                })
-                .unwrap();
+            let served = serve::serve_one(&service, connection, |save, _, snapshot| {
+                fixture::construct(save, snapshot, tag.load(Ordering::Acquire), policy)
+            })
+            .unwrap();
             count += 1;
             if let Ok(success) = &served.outcome {
                 if let Some(commit) = &success.commit {
@@ -128,12 +130,10 @@ fn original_lost_control_reply_is_not_replayed_or_settled_by_an_observer() {
     let policy = f.installed.opened.store.policy().construction();
     let (channel, worker) = support::pair(move |connection| {
         send_fence.send(connection.close_handle().unwrap()).unwrap();
-        let mounted = service
-            .serve_one(connection, |_, _, _| unreachable!())
-            .unwrap();
+        let mounted = serve::serve_one(&service, connection, |_, _, _| unreachable!()).unwrap();
         assert!(mounted.outcome.is_ok());
         drop(mounted);
-        service.serve_one(connection, |save, _, snapshot| {
+        serve::serve_one(&service, connection, |save, _, snapshot| {
             send_entered.send(()).unwrap();
             release.recv_timeout(Duration::from_secs(3)).unwrap();
             fixture::construct(save, snapshot, b'L', policy)
@@ -152,7 +152,7 @@ fn original_lost_control_reply_is_not_replayed_or_settled_by_an_observer() {
     assert_eq!(
         failure.request,
         Request::Commit(layerfs_protocol::daemon::CommitControl {
-            author: None,
+            caller: None,
             token,
             force: false,
             message: None,
@@ -209,11 +209,9 @@ fn another_control_channel_observes_running_commit_and_refuses_unmount_before_ef
     let (send_entered, entered) = mpsc::sync_channel(1);
     let (send_release, release) = mpsc::sync_channel(1);
     let (channel, worker) = support::pair(move |connection| {
-        let mounted = service
-            .serve_one(connection, |_, _, _| unreachable!())
-            .unwrap();
+        let mounted = serve::serve_one(&service, connection, |_, _, _| unreachable!()).unwrap();
         drop(mounted);
-        service.serve_one(connection, |save, _, snapshot| {
+        serve::serve_one(&service, connection, |save, _, snapshot| {
             send_entered.send(()).unwrap();
             release.recv_timeout(Duration::from_secs(3)).unwrap();
             fixture::construct(save, snapshot, b'R', policy)
@@ -224,7 +222,7 @@ fn another_control_channel_observes_running_commit_and_refuses_unmount_before_ef
     fixture::write(&f.service, token, b'R');
     let calling = std::thread::spawn(move || {
         client.call(Request::Commit(layerfs_protocol::daemon::CommitControl {
-            author: None,
+            caller: None,
             token,
             force: false,
             message: None,
@@ -235,9 +233,7 @@ fn another_control_channel_observes_running_commit_and_refuses_unmount_before_ef
     let service = f.service.clone();
     let (channel, observing) = support::pair(move |connection| {
         for _ in 0..2 {
-            let served = service
-                .serve_one(connection, |_, _, _| unreachable!())
-                .unwrap();
+            let served = serve::serve_one(&service, connection, |_, _, _| unreachable!()).unwrap();
             drop(served);
         }
     });
@@ -274,30 +270,22 @@ fn an_original_local_unknown_blocks_another_commit_and_normal_unmount() {
     let branch = f.host.project.branch.branch.id;
     let service = f.service.clone();
     let (channel, worker) = support::pair(move |connection| {
-        drop(
-            service
-                .serve_one(connection, |_, _, _| unreachable!())
-                .unwrap(),
-        );
-        let original = service
-            .serve_one(connection, |_, _, _| {
-                Err(layerfs_store_service::store::CommitError::Workspace(
-                    layerfs_vfs::WorkspaceError::Overlay(
-                        layerfs_overlay::OverlayError::Uncertain {
-                            cause: Box::new(layerfs_overlay::OverlayError::Quarantined),
-                            completion: None,
-                        },
-                    ),
-                ))
-            })
-            .unwrap();
+        drop(serve::serve_one(&service, connection, |_, _, _| unreachable!()).unwrap());
+        let original = serve::serve_one(&service, connection, |_, _, _| {
+            Err(layerfs_store_service::store::CommitError::Workspace(
+                layerfs_vfs::WorkspaceError::Overlay(layerfs_overlay::OverlayError::Uncertain {
+                    cause: Box::new(layerfs_overlay::OverlayError::Quarantined),
+                    completion: None,
+                }),
+            ))
+        })
+        .unwrap();
         for _ in 0..3 {
             drop(
-                service
-                    .serve_one(connection, |_, _, _| {
-                        unreachable!("unresolved constructor cannot enter")
-                    })
-                    .unwrap(),
+                serve::serve_one(&service, connection, |_, _, _| {
+                    unreachable!("unresolved constructor cannot enter")
+                })
+                .unwrap(),
             );
         }
         original
@@ -306,7 +294,7 @@ fn an_original_local_unknown_blocks_another_commit_and_normal_unmount() {
     let (token, binding) = mount(&mut client, identity(89), branch);
     fixture::write(&f.service, token, b'U');
     assert!(
-        matches!(client.call(Request::Commit(layerfs_protocol::daemon::CommitControl { author: None, token, force: false, message: None, expected: None })).unwrap(),Reply::Refused(value) if value.code==ControlCode::Unknown)
+        matches!(client.call(Request::Commit(layerfs_protocol::daemon::CommitControl { caller: None, token, force: false, message: None, expected: None })).unwrap(),Reply::Refused(value) if value.code==ControlCode::Unknown)
     );
     let observed = status(&mut client, token);
     assert_eq!(observed.activity, Activity::Uncertain);
@@ -314,14 +302,14 @@ fn an_original_local_unknown_blocks_another_commit_and_normal_unmount() {
     assert!(observed.published.is_none());
     assert!(observed.local.unwrap().captured.is_some());
     assert!(
-        matches!(f.service.execute_control(&Request::Commit(layerfs_protocol::daemon::CommitControl { author: None, token, force: false, message: None, expected: None })),
+        matches!(f.service.execute_control(&Request::Commit(layerfs_protocol::daemon::CommitControl { caller: None, token, force: false, message: None, expected: None })),
         Err(layerfs_daemon::workspace::Failure::Custody(value)) if value.code == ControlCode::Unknown && value.published.is_none())
     );
     assert!(
         matches!(client.call(Request::Unmount(layerfs_protocol::daemon::UnmountControl { token, discard: true })).unwrap(),Reply::Refused(value) if value.code==ControlCode::Unknown)
     );
     assert!(
-        matches!(client.call(Request::Commit(layerfs_protocol::daemon::CommitControl { author: None, token, force: false, message: None, expected: None })).unwrap(),Reply::Refused(value) if value.code==ControlCode::Unknown)
+        matches!(client.call(Request::Commit(layerfs_protocol::daemon::CommitControl { caller: None, token, force: false, message: None, expected: None })).unwrap(),Reply::Refused(value) if value.code==ControlCode::Unknown)
     );
     let retained = worker.join();
     assert!(retained.outcome.is_err());
@@ -341,39 +329,25 @@ fn a_store_unknown_before_publication_folds_back_and_admits_a_commit() {
     let service = f.service.clone();
     let policy = f.installed.opened.store.policy().construction();
     let (channel, worker) = support::pair(move |connection| {
+        drop(serve::serve_one(&service, connection, |_, _, _| unreachable!()).unwrap());
+        let original = serve::serve_one(&service, connection, |_, _, _| {
+            Err(layerfs_store_service::store::CommitError::Storage(
+                layerfs_storage::StorageError::UnknownOutcome {
+                    original: Box::new(layerfs_storage::StorageError::Integrity(
+                        "original producer uncertainty",
+                    )),
+                },
+            ))
+        })
+        .unwrap();
+        drop(serve::serve_one(&service, connection, |_, _, _| unreachable!()).unwrap());
         drop(
-            service
-                .serve_one(connection, |_, _, _| unreachable!())
-                .unwrap(),
-        );
-        let original = service
-            .serve_one(connection, |_, _, _| {
-                Err(layerfs_store_service::store::CommitError::Storage(
-                    layerfs_storage::StorageError::UnknownOutcome {
-                        original: Box::new(layerfs_storage::StorageError::Integrity(
-                            "original producer uncertainty",
-                        )),
-                    },
-                ))
+            serve::serve_one(&service, connection, |save, _, snapshot| {
+                fixture::construct(save, snapshot, b'U', policy)
             })
-            .unwrap();
-        drop(
-            service
-                .serve_one(connection, |_, _, _| unreachable!())
-                .unwrap(),
+            .unwrap(),
         );
-        drop(
-            service
-                .serve_one(connection, |save, _, snapshot| {
-                    fixture::construct(save, snapshot, b'U', policy)
-                })
-                .unwrap(),
-        );
-        drop(
-            service
-                .serve_one(connection, |_, _, _| unreachable!())
-                .unwrap(),
-        );
+        drop(serve::serve_one(&service, connection, |_, _, _| unreachable!()).unwrap());
         original
     });
     let mut client = Control::new(channel);
@@ -381,7 +355,7 @@ fn a_store_unknown_before_publication_folds_back_and_admits_a_commit() {
     fixture::write(&f.service, token, b'U');
     let reply = client
         .call(Request::Commit(layerfs_protocol::daemon::CommitControl {
-            author: None,
+            caller: None,
             token,
             force: false,
             message: None,
@@ -418,22 +392,15 @@ fn status_retains_known_publication_when_the_engine_is_unavailable() {
     let (send_entered, entered) = mpsc::sync_channel(1);
     let (send_release, release) = mpsc::sync_channel(1);
     let (channel, worker) = support::pair(move |connection| {
-        drop(
-            service
-                .serve_one(connection, |_, _, _| unreachable!())
-                .unwrap(),
-        );
-        let original = service
-            .serve_one(connection, |save, _, snapshot| {
-                let root = fixture::construct(save, snapshot, b'V', policy)?;
-                send_entered.send(()).unwrap();
-                release.recv_timeout(Duration::from_secs(3)).unwrap();
-                Ok(root)
-            })
-            .unwrap();
-        let status = service
-            .serve_one(connection, |_, _, _| unreachable!())
-            .unwrap();
+        drop(serve::serve_one(&service, connection, |_, _, _| unreachable!()).unwrap());
+        let original = serve::serve_one(&service, connection, |save, _, snapshot| {
+            let root = fixture::construct(save, snapshot, b'V', policy)?;
+            send_entered.send(()).unwrap();
+            release.recv_timeout(Duration::from_secs(3)).unwrap();
+            Ok(root)
+        })
+        .unwrap();
+        let status = serve::serve_one(&service, connection, |_, _, _| unreachable!()).unwrap();
         assert!(status
             .outcome
             .as_ref()
@@ -441,11 +408,7 @@ fn status_retains_known_publication_when_the_engine_is_unavailable() {
             .observation_failure
             .is_some());
         drop(status);
-        drop(
-            service
-                .serve_one(connection, |_, _, _| unreachable!())
-                .unwrap(),
-        );
+        drop(serve::serve_one(&service, connection, |_, _, _| unreachable!()).unwrap());
         original
     });
     let mut client = Control::new(channel);
@@ -453,7 +416,7 @@ fn status_retains_known_publication_when_the_engine_is_unavailable() {
     fixture::write(&f.service, token, b'V');
     let calling = std::thread::spawn(move || {
         let reply = client.call(Request::Commit(layerfs_protocol::daemon::CommitControl {
-            author: None,
+            caller: None,
             token,
             force: false,
             message: None,
@@ -521,7 +484,7 @@ fn product_control_commit_captures_the_frontier_releases_its_owners_and_is_then_
     assert!(matches!(
         f.service
             .execute_control(&Request::Commit(layerfs_protocol::daemon::CommitControl {
-                author: None,
+                caller: None,
                 token: WorkspaceToken {
                     namespace: token.namespace + 1,
                     ..token
@@ -541,7 +504,7 @@ fn product_control_commit_captures_the_frontier_releases_its_owners_and_is_then_
     let done = f
         .service
         .execute_control(&Request::Commit(layerfs_protocol::daemon::CommitControl {
-            author: None,
+            caller: None,
             token,
             force: false,
             message: None,
@@ -578,7 +541,7 @@ fn product_control_commit_captures_the_frontier_releases_its_owners_and_is_then_
     let again = f
         .service
         .execute_control(&Request::Commit(layerfs_protocol::daemon::CommitControl {
-            author: None,
+            caller: None,
             token,
             force: false,
             message: None,
@@ -727,29 +690,23 @@ fn a_definite_commit_failure_whose_capture_is_not_resolved_answers_unknown() {
     let (send_entered, entered) = mpsc::sync_channel(1);
     let (send_release, release) = mpsc::sync_channel(1);
     let (channel, worker) = support::pair(move |connection| {
-        drop(
-            service
-                .serve_one(connection, |_, _, _| unreachable!())
-                .unwrap(),
-        );
+        drop(serve::serve_one(&service, connection, |_, _, _| unreachable!()).unwrap());
         // A definite refusal by itself: it maps to Busy. The engine is gone
         // when the driver makes its one local resolution of the capture.
-        let original = service
-            .serve_one(connection, |_, _, _| {
-                send_entered.send(()).unwrap();
-                release.recv_timeout(Duration::from_secs(3)).unwrap();
-                Err(CommitError::Storage(layerfs_storage::StorageError::Busy))
-            })
-            .unwrap();
+        let original = serve::serve_one(&service, connection, |_, _, _| {
+            send_entered.send(()).unwrap();
+            release.recv_timeout(Duration::from_secs(3)).unwrap();
+            Err(CommitError::Storage(layerfs_storage::StorageError::Busy))
+        })
+        .unwrap();
         // The status probe and one ForceUnmount per relinquish flag: neither
         // enters a constructor, and both are refused before any effect.
         for _ in 0..3 {
             drop(
-                service
-                    .serve_one(connection, |_, _, _| {
-                        unreachable!("unresolved constructor cannot enter")
-                    })
-                    .unwrap(),
+                serve::serve_one(&service, connection, |_, _, _| {
+                    unreachable!("unresolved constructor cannot enter")
+                })
+                .unwrap(),
             );
         }
         original
@@ -759,7 +716,7 @@ fn a_definite_commit_failure_whose_capture_is_not_resolved_answers_unknown() {
     fixture::write(&f.service, token, b'W');
     let calling = std::thread::spawn(move || {
         let reply = client.call(Request::Commit(layerfs_protocol::daemon::CommitControl {
-            author: None,
+            caller: None,
             token,
             force: false,
             message: None,
@@ -848,28 +805,22 @@ fn an_unresolved_moved_head_failure_is_answered_and_not_dropped() {
     let (send_entered, entered) = mpsc::sync_channel(1);
     let (send_release, release) = mpsc::sync_channel(1);
     let (channel, worker) = support::pair(move |connection| {
-        drop(
-            service
-                .serve_one(connection, |_, _, _| unreachable!())
-                .unwrap(),
-        );
+        drop(serve::serve_one(&service, connection, |_, _, _| unreachable!()).unwrap());
         // A definite moved-head refusal by itself: it maps to HeadMoved with
         // its state. The engine is gone when the capture is resolved.
-        let original = service
-            .serve_one(connection, |_, _, _| {
-                send_entered.send(()).unwrap();
-                release.recv_timeout(Duration::from_secs(3)).unwrap();
-                Err(CommitError::History(HistoryError::HeadMoved(Box::new(
-                    moved,
-                ))))
-            })
-            .unwrap();
+        let original = serve::serve_one(&service, connection, |_, _, _| {
+            send_entered.send(()).unwrap();
+            release.recv_timeout(Duration::from_secs(3)).unwrap();
+            Err(CommitError::History(HistoryError::HeadMoved(Box::new(
+                moved,
+            ))))
+        })
+        .unwrap();
         drop(
-            service
-                .serve_one(connection, |_, _, _| {
-                    unreachable!("unresolved constructor cannot enter")
-                })
-                .unwrap(),
+            serve::serve_one(&service, connection, |_, _, _| {
+                unreachable!("unresolved constructor cannot enter")
+            })
+            .unwrap(),
         );
         original
     });
@@ -878,7 +829,7 @@ fn an_unresolved_moved_head_failure_is_answered_and_not_dropped() {
     fixture::write(&f.service, token, b'W');
     let calling = std::thread::spawn(move || {
         let reply = client.call(Request::Commit(layerfs_protocol::daemon::CommitControl {
-            author: None,
+            caller: None,
             token,
             force: false,
             message: None,

@@ -10,11 +10,11 @@
 //! schema made by [`create`] also has Init's acquisition tables (#533 step
 //! 10b, `acquisition.sql`), recorded in its schema source; one an earlier
 //! release imported from SQLite has none and refuses acquisition. An open
-//! migrates nothing: a schema version 2, 3 or 4 Store is refused by name and
-//! any other schema mismatch is `Integrity` (2.0 has no backward
-//! compatibility; `store upgrade` converts versions 3 and 4).
-//! A merge's records live in the writer connection's temporary tables
-//! (`merge_records.rs`), not here.
+//! migrates nothing: a schema version 2, 3, 4 or 5 Store is refused by name
+//! and any other schema mismatch is `Integrity` (2.0 has no backward
+//! compatibility; `store upgrade` converts versions 3, 4 and 5).
+//! A merge's records never reach the server: they stay in the merging
+//! process and spill to a private local file (`storage/merge_spill.rs`).
 use super::session::{connection::Session, transaction::Transaction};
 use crate::backend::error::BackendError;
 use crate::backend::seam::Param;
@@ -42,14 +42,23 @@ const ACQUISITION_TABLES: [&str; 3] = ["init_entry", "init_host_file", "init_ope
 /// (`pack.directory`) and the early-freeze reloptions. Version 4 (#776 R1)
 /// adds each Commit's attempt (`commit.attempt`, unique when present).
 /// Version 5 (#1104) adds each Commit's optional author (`commit.author`,
-/// the table's last column). A version 4 schema is refused at open with
+/// the table's last column). Version 6 renames it `commit.caller`. Version 7
+/// (#389) adds the unique `object_location_object_id` key, and version 8
+/// (#1417) drops the 8-byte-prefix index that key made redundant. A version
+/// 7 schema is refused at open with
+/// [`POSTGRES_SCHEMA_7`](crate::backend::error::POSTGRES_SCHEMA_7), a version
+/// 6 schema with
+/// [`POSTGRES_SCHEMA_6`](crate::backend::error::POSTGRES_SCHEMA_6), a
+/// version 5 schema with
+/// [`POSTGRES_SCHEMA_5`](crate::backend::records::POSTGRES_SCHEMA_5), a
+/// version 4 schema with
 /// [`POSTGRES_SCHEMA_4`](crate::backend::records::POSTGRES_SCHEMA_4), a
 /// version 3 schema with
 /// [`POSTGRES_SCHEMA_3`](crate::backend::records::POSTGRES_SCHEMA_3), a
 /// version 2 schema with
 /// [`POSTGRES_SCHEMA_2`](crate::backend::records::POSTGRES_SCHEMA_2) and a
 /// version 1 schema as malformed; an open converts none.
-pub(crate) const SCHEMA_VERSION: i64 = 5;
+pub(crate) const SCHEMA_VERSION: i64 = 8;
 /// The schema version 2.0 refuses by name (D5): the Store layout before
 /// 2.0's version 3.
 const PRE_2_0_VERSION: i64 = 2;
@@ -59,6 +68,15 @@ const PRE_ATTEMPT_VERSION: i64 = 3;
 /// The schema version refused by name since #1104: 2.0's layout before
 /// [`SCHEMA_VERSION`] 5 recorded each Commit's author.
 const PRE_AUTHOR_VERSION: i64 = 4;
+/// The schema version refused by name since the author-to-caller rename:
+/// 2.0's layout before [`SCHEMA_VERSION`] 6 named each Commit's caller.
+const PRE_CALLER_VERSION: i64 = 5;
+/// The schema version refused by name since #389 stage A: 2.0's layout before
+/// [`SCHEMA_VERSION`] 7 enforced `UNIQUE (object_id)` on `object_location`.
+const PRE_OBJECT_ID_UNIQUE_VERSION: i64 = 6;
+/// The schema version refused by name since #1417: 2.0's layout before
+/// [`SCHEMA_VERSION`] 8 dropped the redundant `object_location_prefix` index.
+const PRE_PREFIX_DROP_VERSION: i64 = 7;
 /// Every table of one Store schema, in name order.
 pub(crate) const TABLES: [&str; 27] = [
     "absorbed",
@@ -365,7 +383,8 @@ fn checked(
     })
 }
 
-/// Refuses a schema version 2 (D5), 3 (#776 R1) or 4 (#1104) Store by name before any
+/// Refuses a schema version 2 (D5), 3 (#776 R1), 4 (#1104), 5 (the caller
+/// rename), 6 (#389) or 7 (#1417) Store by name before any
 /// source or table comparison, which would otherwise call it malformed:
 /// `row` holds the [`meta_columns`] from column `at`.
 fn refuse_pre_2_0(row: &SimpleQueryRow, at: usize) -> Result<(), BackendError> {
@@ -376,6 +395,15 @@ fn refuse_pre_2_0(row: &SimpleQueryRow, at: usize) -> Result<(), BackendError> {
         }
         (Ok(PRE_AUTHOR_VERSION), _) | (_, Ok(PRE_AUTHOR_VERSION)) => {
             Err(BackendError::PostgresSchema4)
+        }
+        (Ok(PRE_CALLER_VERSION), _) | (_, Ok(PRE_CALLER_VERSION)) => {
+            Err(BackendError::PostgresSchema5)
+        }
+        (Ok(PRE_OBJECT_ID_UNIQUE_VERSION), _) | (_, Ok(PRE_OBJECT_ID_UNIQUE_VERSION)) => {
+            Err(BackendError::PostgresSchema6)
+        }
+        (Ok(PRE_PREFIX_DROP_VERSION), _) | (_, Ok(PRE_PREFIX_DROP_VERSION)) => {
+            Err(BackendError::PostgresSchema7)
         }
         _ => Ok(()),
     }

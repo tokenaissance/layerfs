@@ -36,7 +36,7 @@ async function main(): Promise<void> {
   });
   await lfs.file.grep("shop/api", "agent", "pattern", { paths: ["/a.txt", "/src"] as const });
   await lfs.file.apply("shop/api", "agent", [{ op: "write", path: "/a", content: new Uint8Array([0, 255]) }], { message: "m" });
-  await lfs.workspace.exec("shop:dev", "ls", { stream: true, stdout: (bytes) => process.stdout.write(bytes), stderr: (bytes) => void bytes });
+  await lfs.workspace.exec("shop:dev", "ls", { cwd: "/src", on_progress: (progress) => void progress });
   await lfs.machine.create("vm", "lima", { cpus: 2, memory: "8G", disk: 8589934592n });
   await lfs.machine.images("lima1");
   await lfs.sandbox.create("dev", {
@@ -54,6 +54,7 @@ async function main(): Promise<void> {
   const stopController = new AbortController();
   await lfs.store.move("shop", "box", { signal: stopController.signal, detail: true });
   await lfs.store.list({ signal: AbortSignal.abort() });
+  await lfs.store.list({ caller: "node-caller" });
   const cancelled: Result = await lfs.workspace.cancel("shop:dev", { exec: "exec-0123456789abcdef" });
   const closed: number = close();
   const first = table[0];
@@ -100,3 +101,5 @@ void lfs.store.get("shop", { with: ["patch"] });
 void lfs.branch.commits("shop/api", "agent");
 // @ts-expect-error signal takes an AbortSignal
 void lfs.store.list({ signal: "nope" });
+// @ts-expect-error the old author option is gone
+void lfs.store.list({ author: "node-caller" });

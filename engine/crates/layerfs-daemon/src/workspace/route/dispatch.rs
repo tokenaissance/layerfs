@@ -85,7 +85,6 @@ impl Service {
                 Ok(Success::reply(crate::operator::dispatch(self, call)))
             }
             // Store calls run in the SDK's process (#352 F-020): one route.
-            // Bodies a refused call declared are drained by the connection.
             Request::Sdk(call) => Ok(Success::reply(Reply::SdkRefused(
                 layerfs_protocol::sdk::SdkRefusal {
                     code: "UnknownMethod".into(),
@@ -151,7 +150,7 @@ impl Service {
                 workspace.commit_captured(&CommitOptions {
                     force: control.force,
                     message: control.message.clone(),
-                    author: control.author.clone(),
+                    caller: control.caller.clone(),
                     expected: control.expected,
                     writeback,
                 })
@@ -162,11 +161,11 @@ impl Service {
                 relinquish_unknown,
             } => self.force_unmount(*token, *relinquish_unknown),
             Request::Attach(token) => crate::telemetry::timed("sandbox.mount.attach", |timing| {
-                self.attach(*token, None, false, None, timing)
+                self.attach(*token, None, (false, false), None, timing)
             }),
             Request::AttachNamed { token, name } => {
                 crate::telemetry::timed("sandbox.mount.attach", |timing| {
-                    self.attach(*token, Some(name.as_str()), false, None, timing)
+                    self.attach(*token, Some(name.as_str()), (false, false), None, timing)
                 })
             }
             Request::AttachWith {
@@ -174,11 +173,12 @@ impl Service {
                 writeback,
                 name,
                 target,
+                allow_other,
             } => crate::telemetry::timed("sandbox.mount.attach", |timing| {
                 self.attach(
                     *token,
                     name.as_deref(),
-                    *writeback,
+                    (*writeback, *allow_other),
                     target.as_deref(),
                     timing,
                 )

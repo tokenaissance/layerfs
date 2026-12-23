@@ -206,8 +206,8 @@ $ layerfs project get shop/api
 Entry counts and size of the tree at a Branch's head or a Commit.
 
 ```text
-CLI     layerfs project stats <project> [--branch B] [--at C]
-Node    await layerfs.project.stats(project, { branch, at })
+CLI     layerfs project stats <project> [--branch B] [--at C] [--path P]
+Node    await layerfs.project.stats(project, { branch, at, path })
 ```
 
 | Argument | Kind | Rule |
@@ -215,6 +215,7 @@ Node    await layerfs.project.stats(project, { branch, at })
 | `project` | project | `<store>/<project>` |
 | `branch` option | name | the Branch counted; default `main` |
 | `at` option | name | read as of this Commit: a full id, or a prefix of 8 or more characters |
+| `path` option | text | count only what is below this folder, or this one file or symlink: an absolute path in the project |
 
 | Answer | Keys |
 | --- | --- |
@@ -229,10 +230,40 @@ first-parent chain, and a Commit outside that chain returns `NotFound`.
 The counts describe the saved tree and exclude uncommitted Workspace changes.
 The root folder is excluded, hard links count per path and
 symlinks are not followed. `size` is the length the counted node records,
-less the files `project hide-path` hides. The walk shares the saved-read
-work bound; past it the counts are partial and `partial: true`, never a
-silent cap. An object read error is a refusal, not a partial answer
+less the files `project hide-path` hides that the walk reached (all of
+them when the count is complete). The walk is breadth first and
+takes the folders of its frontier up to 256 at a time, so a level of N
+folders takes N / 256 such chunks, rounded up. A chunk reads its
+folders' root pages in one Store read, lists up to 256 names (or 8 KiB
+of names) of each folder, then reads the inodes of the names it listed,
+one read per level of the inode tree for each 1,024 names. A folder
+whose names fill more than one 8 KiB tree page (a few hundred names,
+fewer when they are long) has pages below its root, and each of those
+is one more read for that folder: a level of large folders still costs
+reads per folder. A tree of small folders costs a few reads per chunk,
+not two per folder. The walk holds about 38 MiB at the most, whatever the
+paths' length: its own state for the 10,001 names it may list (about
+10 MiB), one chunk's root pages, one read of 1,024 inode pages with
+their decoded rows, and two page memos
+([`tree/level.rs`](../../../../engine/crates/layerfs-store-service/src/filesystem/tree/level.rs)).
+It shares the saved-read work bound and lists at most one name past it,
+the entry that shows the count stopped; past the bound the counts are
+partial and `partial: true`, never a silent cap. A chunk takes 256
+folders even when fewer names are left, and the last chunk may read the
+root pages of folders it then does not list. A partial count holds
+what the walk reached first: folder by folder in queue order, level by
+level, except that a folder of more than 256 names (or 8 KiB of names)
+is listed 256 names at a time, each later window queued behind the
+folders queued meanwhile. An object read error is a refusal, not a
+partial answer
 ([`tree/stats.rs`](../../../../engine/crates/layerfs-store-service/src/filesystem/tree/stats.rs)).
+
+With `--path`, only what is below that folder is counted (the folder
+itself left out), or that one file or symlink. `size` is then the summed
+length of the visible files it reached, a hard link once per path: the
+bytes `project export --path` writes, so a client can show an export's
+progress against it. A missing path is refused `NotFound`, and a path
+`project hide-path` hides is refused like a read of it.
 
 ```console
 $ layerfs project stats shop/api
@@ -244,8 +275,8 @@ $ layerfs project stats shop/api
 Export a Branch's committed tree to a folder on this computer.
 
 ```text
-CLI     layerfs project export <project> <destination> [--branch B] [--at C] [--build-against C] [--progress]
-Node    await layerfs.project.export(project, destination, { branch, at, build_against, on_progress })
+CLI     layerfs project export <project> <destination> [--branch B] [--at C] [--path P] [--build-against C] [--progress]
+Node    await layerfs.project.export(project, destination, { branch, at, path, build_against, on_progress })
 MCP     project_export { "project": "...", "destination": "...", "build_against": "..." }
 ```
 
@@ -255,6 +286,7 @@ MCP     project_export { "project": "...", "destination": "...", "build_against"
 | `destination` | text | an absolute path on this computer: absent, or an empty folder |
 | `branch` option | name | the Branch exported; default `main` |
 | `at` option | name | export this Commit instead of the Branch's head: a full id, or a prefix of 8 or more characters |
+| `path` option | text | export only this folder, file or symlink: an absolute path in the project (`/` is the whole tree) |
 | `build_against` option | name | compare against the Commit or Layer that fed the existing build, by id or unambiguous prefix of 8 or more characters in this project |
 | `on_progress` option | function |  |
 
@@ -271,6 +303,22 @@ later writes and Workspace overlays are not in it. Short: `{ file_count,
 size }` (`size` the bytes written); the long form adds `dir_count`,
 `symlink_count`, `commit` (the exported node, its full id) and `root`.
 
+With `path`, only that entry of the pinned tree is exported, with the same
+fidelity: a folder becomes the destination folder (its contents, its own mode
+and time); a file or symlink becomes the destination itself, which must then
+be absent (an existing empty folder is refused `Exists`). A missing path, or
+one under a file, is refused `NotFound`, and a path hidden by
+`project.hide_path` is refused `NotFound` (raised `Removed`) like a read of
+it, before anything is written. The answer counts only the exported entries; `commit` and `root`
+still name the pinned snapshot.
+
+```console
+$ layerfs project export shop/api /tmp/app --path /src/app
+{"file_count":12,"size":48211}
+$ layerfs project export shop/api /tmp/README.md --path /README.md --at 5c77a1d0
+{"file_count":1,"size":905}
+```
+
 `destination` must be absent or an empty real folder, outside the home, with
 an existing parent. Everything is written into a private `0700` staging
 folder beside it, tracked under `store/<store>/export-staging/<id>.json` with
@@ -285,7 +333,9 @@ Progress events are `{phase, done, total}`: `prepare`, `export` and
 `finalize`, `done` the bytes written so far and `total` the pinned node's
 recorded logical bytes (one record read, no prescan; a worker sends it in
 its `prepare` event, and from a worker that sends none, an older build,
-`total` is null until `finalize`). `total` is an estimate until `finalize`: a hard
+`total` is null until `finalize`). With `path`, `total` is the file's
+length for a file, 0 for a symlink, and null until `finalize` for a folder
+(no record counts a folder; `project.stats` counts it). `total` is an estimate until `finalize`: a hard
 link's bytes are written once per path, so the export can exceed it and
 `total` follows `done` up (never below it); hidden paths are skipped, so
 the export can end below it; `finalize` sends `done == total`, the bytes
@@ -317,9 +367,9 @@ Both snapshots and their metadata stay immutable
 | Refusal | When |
 | --- | --- |
 | `InvalidInput` | a bad path or Branch; a destination that is not empty (raised `NotEmpty`) or whose parent is not a folder (raised `NotDirectory`); an ambiguous prefix (`matches`) |
-| `NotFound` | the Branch, the `--at` Commit, the comparison snapshot or the destination's parent is missing |
-| `Unsupported` | the worker did not confirm it applied build timestamps |
-| `Exists` | the destination is a file or symlink (not followed) |
+| `NotFound` | the Branch, the `--at` Commit, the comparison snapshot, the `path` or the destination's parent is missing |
+| `Unsupported` | the worker did not confirm it applied build timestamps or the `path` |
+| `Exists` | the destination is a file or symlink (not followed); with a `path` that names a file or symlink, the destination exists at all |
 | `Conflict` | host names collide (a case-insensitive filesystem); nothing is overwritten |
 | `Unavailable` | a required worker is stopped or not reached; nothing starts it |
 | `Stopped` | stopped by the caller before `finalize` (`detail { phase, committed: false, where: null }`) |

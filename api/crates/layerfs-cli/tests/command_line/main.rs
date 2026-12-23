@@ -1,6 +1,7 @@
+mod agent_reads;
 mod argv;
-mod author;
 mod backup_connect;
+mod caller;
 mod closed_streams;
 #[path = "../support/mod.rs"]
 mod common;
@@ -8,6 +9,7 @@ mod exit_codes;
 mod file_tools;
 mod gc_calls;
 mod global_options;
+mod history_reads;
 mod logs;
 #[path = "../../../layerfs-api/tests/support/postgres_url.rs"]
 mod postgres_url;
@@ -17,5 +19,4 @@ mod project_unrecorded;
 mod root;
 mod sandbox_images;
 mod saved_continuation;
-mod stream_flag;
 mod text_output;

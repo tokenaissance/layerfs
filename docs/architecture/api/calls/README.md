@@ -44,19 +44,19 @@ The call table and the one dispatcher every front end goes through: what a call 
 
 | Behaviour | Detail | Source |
 | --- | --- | --- |
-| Table | ten `Family { name, list }`; a `Call` is `{ family, call, args, options, help, run, quiet, opens, form, with, paging, profile, scope, policy, saves }`, an `Arg` `{ name, kind, optional, redact, shell, repeat, required }`; 90 calls, help order. Everything the machinery needs to know about one call is on its entry: no file under `calls/` lists call names | [`table.rs`](../../../../api/crates/layerfs-api/src/dispatch/table.rs), [`lib.rs`](../../../../api/crates/layerfs-api/src/lib.rs) `families` |
-| JSON form | `table_json()`: `[{ family, call, args: [{ name, kind, optional, shell?, repeat?, required? }], options, help, form }]` (an option that must be given is `required: true` and `optional: false`); every call's `form` is `{ short: { always, sometimes }, long, parts?, with: { <section>: { where, keys, form? } }, paging, progress, phases?, quiet, profile }` (`phases` lists `{ name, commit, bytes }` in order for calls with `progress: true`); Node's `table`; the CLI parser and help read the same `Call` values | `table.rs` `table_json` |
+| Table | ten `Family { name, list }`; a `Call` is `{ family, call, args, options, help, run, quiet, writes, opens, form, with, paging, profile, scope, policy, saves }`, an `Arg` `{ name, kind, optional, redact, shell, repeat, required }`; 90 calls, help order. Everything the machinery needs to know about one call is on its entry: no file under `calls/` lists call names | [`table.rs`](../../../../api/crates/layerfs-api/src/dispatch/table.rs), [`lib.rs`](../../../../api/crates/layerfs-api/src/lib.rs) `families` |
+| JSON form | `table_json()`: `[{ family, call, args: [{ name, kind, optional, shell?, repeat?, required? }], options, help, form }]` (an option that must be given is `required: true` and `optional: false`); every call's `form` is `{ short: { always, sometimes }, long, parts?, with: { <section>: { where, keys, form? } }, paging, progress, phases?, quiet, writes, profile }` (`phases` lists `{ name, commit, bytes }` in order for calls with `progress: true`); Node's `table`; the CLI parser and help read the same `Call` values | `table.rs` `table_json` |
 | Forms | every entry declares its answer ([forms](#forms)); the dispatcher shapes the one full map its run function returns into the short or the long form | [`form.rs`](../../../../api/crates/layerfs-api/src/dispatch/answer/form.rs), [`shape.rs`](../../../../api/crates/layerfs-api/src/dispatch/answer/shape.rs) |
 | Global options | `log_tag`, `detail` (Bool) and `with` (a list of section names, or one comma-separated text) are taken out of the arguments before the check, on every call; no entry declares them. A `with` name the entry does not list is `InvalidInput`, naming the ones it takes | `dispatch.rs` `take_tag`, `take_asked` |
 | Refusals | a refusal leaves the dispatcher with one of fourteen public codes; the raised code stays in `detail.code` and in the call log ([errors](errors-and-events.md#refusals)) | [`refusal.rs`](../../../../api/crates/layerfs-api/src/dispatch/answer/refusal.rs), [`outcome.rs`](../../../../control/crates/layerfs-home/src/reply/outcome.rs) `CODES`, `FOLDS` |
 | Shared options | `MESSAGE` (`message`, redacted) and `PROGRESS` (`on_progress`) are the two entries use; each list spells its own `limit` and redacted `cursor`. `CURSOR`, `WINDOW` and `FILES` are still defined but no entry uses them, and neither does `PAGE`, the 1.x paging (was `page_size`, `page_pos`; removed with no alias) | `table.rs` |
 | Kinds | below | `table.rs` `Kind` |
-| Checks | every argument against the entry, before any effect; sizes become bytes; result in table order | [`arguments.rs`](../../../../api/crates/layerfs-api/src/dispatch/guard/arguments.rs) |
+| Checks | every argument against the entry, before any effect and before any route is chosen; sizes become bytes; an argument that names a Commit (`Arg.commit_id`: `expected`, `unchanged_since`, `at`, `commit.get`'s `commit`, and the references `commit.diff` `ref` and `from`, `branch.fork` `from`, `file.cp` `from`) given empty is refused as any text that is no Commit id, never read as left out; result in table order | [`arguments.rs`](../../../../api/crates/layerfs-api/src/dispatch/guard/arguments.rs) |
 | Scope | an optional folder scope guards and rewrites arguments before the home is opened; an entry says how a scope treats it (`Call.scope`, a `Rule`: `Outside` by default, `History`, `File(paths)`, `FileChanges`, `Branch*`, `Workspace*`) | [`scope.rs`](../../../../api/crates/layerfs-api/src/dispatch/guard/scope.rs) |
 | Home | found in the LayerFS root: the root explicitly named, else `LAYERFS_ROOT`, else `$HOME/.layerfs` (absolute); the home is `<root>/home`, or the root while it holds `layerfs.json` | [`call.rs`](../../../../api/crates/layerfs-api/src/dispatch/run/call.rs) `home` |
 | Platform policy | new work on a machine of a removed platform is `Unsupported` before the home is opened, in every build; reads and teardown keep their routes; an entry says where its machine is found (`Call.policy`, a `Policy`: `None` by default, `Machine`, `Store`, `Project`, `Sandbox`, …) | [`platform_policy.rs`](../../../../api/crates/layerfs-api/src/dispatch/guard/platform_policy.rs) |
 | Built-ins | `machine/macos-host/` (macOS) or `machine/linux-host/` (Linux) and `machine/docker/` exist from the first call (builds with the `machine` feature), checked once per process per home | `dispatch.rs` |
-| Context | the running call's home, what the caller asked of the answer (`context.detail()`, `context.with("tree")`) and its one event stream: `{ progress }`, a worker's events as they came, `{ stream, bytes }` | [`context.rs`](../../../../api/crates/layerfs-api/src/dispatch/context.rs), [`events.rs`](../../../../control/crates/layerfs-home/src/reply/events.rs) |
+| Context | the running call's home, what the caller asked of the answer (`context.detail()`, `context.with("tree")`) and its one event stream: `{ progress }` and a worker's events as they came | [`context.rs`](../../../../api/crates/layerfs-api/src/dispatch/context.rs), [`events.rs`](../../../../control/crates/layerfs-home/src/reply/events.rs) |
 | Keys | result keys become snake_case before they leave the library; only identifier-like keys starting lowercase change, so a path or name key never does (`exitCode` → `exit_code`, `/src/main.rs` stays) | [`keys.rs`](../../../../api/crates/layerfs-api/src/dispatch/answer/keys.rs) |
 | Text form | `call_json` takes and answers JSON text, bytes as `{ "base64": … }`; the answer is `{ value }` or `{ refused: { error, message, fix?, …fields, detail? } }` (the refusal in the form the call asked); arguments or a scope that do not parse are refused and logged as the dispatcher would | [`call_json.rs`](../../../../api/crates/layerfs-api/src/dispatch/run/call_json.rs) |
 | Scoped `branch.get` | the answer's `name` is made relative to the namespace again (the entry's `Rule::BranchGet`) | `scope.rs` `answer` |
@@ -72,7 +72,7 @@ The call table and the one dispatcher every front end goes through: what a call 
 | `Json` | any JSON value | JSON text on stdin or `--from` |
 | `Content` | text or bytes | stdin or `--from` |
 | `Size` | bytes, or text `512`, `64K`, `512M`, `8G` (powers of 1024) | word |
-| `Function` | `on_progress`, `stdout`, `stderr`; stays in the front end | `--progress`, `--stream` |
+| `Function` | `on_progress`; stays in the front end | `--progress` |
 
 Positionals go from the outside in: owner, Branch, path or new name, other
 inputs, an optional Commit last. A shell option is the name with `-` for `_`.
@@ -172,6 +172,7 @@ const FORM: Form = Form::of(&["items"], &["next_cursor"], &["items", "next_curso
 pub(crate) const CALL: Call = call("home", "log", &[],
     &[/* call, project, client, tag, outcome, since */ opt("limit", Int), opt("cursor", Text).redact()],
     "the calls made against this home, newest first", run)
+    .reads()
     .quiet()
     .form(&FORM)
     .paged(Paging::Cursor);
@@ -183,6 +184,7 @@ pub(crate) const CALL: Call = call("home", "log", &[],
 | `.with(&[Section::own(name, keys), …])` | the sections `--with` takes: `own` answers under its name, `item` puts its keys into each item, `top` puts them at the top level; `.shaped(&Form)` gives an `own` section its form | `form.rs` |
 | `.paged(Paging::Cursor)` | a list: `limit` and `cursor` in, `items` and `next_cursor` out (15 calls) | `form.rs` |
 | `.paged(Paging::Line)` | a line window: `line` and `limit` in (`file.read`, `file.blame`) | `form.rs` |
+| `.reads()` | the read class: the call is made to read, not to change state (a read may still refresh a recorded state or reason, or export to a host folder), so `writes` is false (the table JSON's `form.writes`, each calls.json row's `writes`, and what `home.log --writes` leaves out); every other call is of the write class, refused or not | `table.rs` |
 | `.agent()` | the `agent` profile (the MCP `work` bucket); `full` (`admin`) is the default | `form.rs`, [MCP](../front-ends/mcp.md) |
 | `PROGRESS` among the options | the call sends progress events; `Call::progress()`, with `.phases(&[...])` listing each phase's `name`, `commit` and `bytes` flags | `table.rs` |
 
@@ -238,6 +240,7 @@ is empty (`calls`, `old_names`, `not_built` and `spec_sync`); the test's
 | Unknown argument, or a function passed in | `InvalidInput` "unknown argument `x`" | `check.rs` |
 | Missing or null required positional | `InvalidInput` "`x` is required" | `check.rs` |
 | Wrong kind; bad size text or negative size | `InvalidInput` "`x` must be …"; "a size such as 512M or 8G" | `check.rs` |
+| An empty Commit id (`--expected ""`, `--unchanged-since ""`, `--at ""`, `--from ""`) | `InvalidInput` "`` is not a Commit id: give its 66 characters, or a prefix of 8 or more", on every route; nothing is sent to a worker | [`arguments.rs`](../../../../api/crates/layerfs-api/src/dispatch/guard/arguments.rs), [`resolve.rs`](../../../../engine/crates/layerfs-store-service/src/history/resolve.rs) `not_an_id` |
 | Outside the folder scope | `InvalidInput` `out of scope: history \| path \| branch \| project \| sandbox \| <family.call>` | [`scope.rs`](../../../../api/crates/layerfs-api/src/dispatch/guard/scope.rs) |
 | Relative root, or neither `LAYERFS_ROOT` nor `HOME` | `InvalidInput` | [`disk/root.rs`](../../../../control/crates/layerfs-home/src/disk/root.rs) `root` |
 | New work on a removed platform | `Unsupported` with the removal reason | [`platform_policy.rs`](../../../../api/crates/layerfs-api/src/dispatch/guard/platform_policy.rs) |

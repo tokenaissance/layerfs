@@ -7,8 +7,8 @@ use layerfs_daemon::workspace::{
 };
 use layerfs_history::WorkspaceId;
 use layerfs_protocol::daemon::{
-    CleanupObservation, DetachDisposition, ForcedCleanup, MountPhase, Reply, Request,
-    TeardownStage, UnmountControl,
+    AbortDisposition, CleanupObservation, DetachDisposition, ForcedCleanup, MountPhase, Reply,
+    Request, TeardownStage, UnmountControl,
 };
 use std::{
     fs,
@@ -171,6 +171,40 @@ fn busy_refusal_keeps_the_os_words_without_the_helpers_advice() {
     );
     assert!(!reply.contains("diskutil"), "{reply}");
     assert_eq!(phase, MountPhase::Ready);
+}
+
+/// A plain client unmount the kernel refused (macOS `umount`'s
+/// `unmount(<path>): Operation not permitted`; a System Policy refusal,
+/// #1243) keeps `Retained(Detach)` and what the helper printed, and says
+/// where the refusal's cause is logged. Another failure gets no such words.
+#[test]
+fn a_kernel_refused_unmount_says_where_its_cause_is_logged() {
+    let refused = |label: &str, words: &str| {
+        run_case(
+            label,
+            Helper(vec![
+                "sh".into(),
+                "-c".into(),
+                format!("echo \"umount: unmount({{dir}}): {words}\" >&2; exit 1"),
+            ]),
+            || {},
+        )
+    };
+    let (reply, phase) = refused("eperm", "Operation not permitted");
+    assert_eq!(phase, MountPhase::Retained);
+    assert!(
+        reply.contains(
+            "): Operation not permitted; a macOS policy that refused it is named in the kernel log"
+        ) && reply.contains("file-unmount")
+            && reply.contains("judges this helper as the app that started the daemon"),
+        "{reply}"
+    );
+    let (reply, phase) = refused("eacces", "Permission denied");
+    assert_eq!(phase, MountPhase::Retained);
+    assert!(
+        reply.contains("): Permission denied") && !reply.contains("System Policy"),
+        "{reply}"
+    );
 }
 
 fn wait_reaped(serving: &ExportServing, pid: u32, limit: Duration) -> String {
@@ -865,6 +899,295 @@ fn a_listed_canonical_mount_stays_retained_when_the_mount_point_does_not_resolve
             canonical.display().to_string(),
             "an unresolved mount point must not be read as a removed mount"
         );
+
+        drop(service);
+        drop(rig);
+        fs::remove_dir_all(base).unwrap();
+        let _ = send.send(());
+    });
+    receive
+        .recv_timeout(Duration::from_secs(10))
+        .expect("bounded test timed out");
+    worker.join().unwrap();
+}
+
+/// Mounts and attaches one Workspace on `service`, answering its token and
+/// mount directory.
+fn attached(
+    service: &layerfs_daemon::workspace::Service,
+    branch: layerfs_history::BranchId,
+    seed: u8,
+) -> (layerfs_protocol::daemon::WorkspaceToken, String) {
+    let token = match service
+        .execute_control(&Request::Mount {
+            workspace: WorkspaceId::from_authority([seed; 32]).unwrap(),
+            branch,
+        })
+        .unwrap()
+        .reply
+    {
+        Reply::Bound { token, .. } => token,
+        other => panic!("{other:?}"),
+    };
+    match service
+        .execute_control(&Request::Attach(token))
+        .unwrap()
+        .reply
+    {
+        Reply::Ready(ready) => (token, ready.directory),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn force(
+    service: &layerfs_daemon::workspace::Service,
+    token: layerfs_protocol::daemon::WorkspaceToken,
+) -> Result<Reply, Failure> {
+    service
+        .execute_control(&Request::ForceUnmount {
+            token,
+            relinquish_unknown: false,
+        })
+        .map(|done| done.reply)
+}
+
+fn runs(count: &Path) -> usize {
+    fs::read_to_string(count).map_or(0, |text| text.lines().count())
+}
+
+/// A forced client unmount that fails without `busy` while the host still
+/// lists the mount (macOS `umount -f` that cannot reach the mount point,
+/// #1230) keeps `Retained(Detach)` with `detach: Failed` and what the helper
+/// printed. That helper ended, so the next explicit force asks for the
+/// detach again, once, and finishes the teardown when it succeeds.
+#[test]
+fn a_forced_detach_that_failed_is_asked_again_by_the_next_force() {
+    let (send, receive) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let base = base("force-failed");
+        drop(fs::remove_dir_all(&base));
+        fs::create_dir_all(base.join("src")).unwrap();
+        fs::create_dir_all(base.join("mounts")).unwrap();
+        fs::write(base.join("src/file"), b"fixture").unwrap();
+        let table = base.join("mount.table");
+        let blocked = base.join("blocked");
+        let count = base.join("force.count");
+        fs::write(&blocked, b"").unwrap();
+        let refused = "echo 'umount: unmount({dir}): Permission denied' >&2; exit 1";
+        let rig = rig::Rig::new(
+            &base.join("src"),
+            &base.join("work"),
+            Duration::from_secs(5),
+        );
+        let mut config = ExportServingConfig::new(
+            base.join("mounts"),
+            501,
+            20,
+            Mounter {
+                mount: Helper(vec![
+                    "sh".into(),
+                    "-c".into(),
+                    format!("echo '{{dir}}' > {}", table.display()),
+                ]),
+                unmount: Helper(vec!["sh".into(), "-c".into(), refused.into()]),
+                force: Helper(vec![
+                    "sh".into(),
+                    "-c".into(),
+                    format!(
+                        "echo x >> {}; if [ -e {} ]; then {refused}; fi; rm -f {}",
+                        count.display(),
+                        blocked.display(),
+                        table.display()
+                    ),
+                ]),
+                flush: None,
+            },
+        );
+        config.mount_table = Some(table.clone());
+        let service = rig.service(Arc::new(ExportServing::start(config)));
+        let (token, directory) = attached(&service, rig.branch, 40);
+
+        // The plain client unmount fails without `busy`: its words are kept.
+        match service
+            .execute_control(&Request::Unmount(UnmountControl {
+                token,
+                discard: true,
+            }))
+            .unwrap_err()
+        {
+            Failure::Retained(custody) => {
+                assert_eq!(custody.stage, TeardownStage::Detach);
+                assert!(custody.forced.is_none());
+                assert!(custody.force_admitted, "{custody:?}");
+                assert!(custody.detail.contains("Permission denied"), "{custody:?}");
+            }
+            other => panic!("expected Retained, got {other:?}"),
+        }
+
+        // The one forced client unmount fails the same way.
+        match force(&service, token).unwrap_err() {
+            Failure::Retained(custody) => {
+                assert_eq!(custody.stage, TeardownStage::Detach);
+                let facts = custody.forced.as_ref().expect("forced facts");
+                assert_eq!(facts.abort, AbortDisposition::Written);
+                assert_eq!(facts.detach, DetachDisposition::Failed);
+                assert!(custody.force_admitted, "{custody:?}");
+                assert!(custody.detail.contains("Permission denied"), "{custody:?}");
+            }
+            other => panic!("expected Retained, got {other:?}"),
+        }
+        assert_eq!(runs(&count), 1);
+
+        // Its cause gone, the next force asks for the detach once more.
+        fs::remove_file(&blocked).unwrap();
+        match force(&service, token).unwrap() {
+            Reply::ForceUnmounted(done) => {
+                assert_eq!(done.outcome.facts.detach, DetachDisposition::Detached);
+            }
+            other => panic!("expected ForceUnmounted, got {other:?}"),
+        }
+        assert_eq!(runs(&count), 2);
+        assert!(!Path::new(&directory).exists());
+        assert!(service.execute_control(&Request::Status(token)).is_err());
+
+        drop(service);
+        drop(rig);
+        fs::remove_dir_all(base).unwrap();
+        let _ = send.send(());
+    });
+    receive
+        .recv_timeout(Duration::from_secs(10))
+        .expect("bounded test timed out");
+    worker.join().unwrap();
+}
+
+/// A forced client unmount killed at its deadline may still be inside the
+/// kernel's unmount, itself or through a child it started, whether or not
+/// its own exit was then observed: its custody is kept, and a later force
+/// never runs a second helper over it (#1230).
+#[test]
+fn a_forced_detach_still_running_is_never_asked_again() {
+    killed_force_helper("force-running", 41, Kill::Running);
+}
+
+#[test]
+fn a_forced_detach_killed_and_reaped_is_never_asked_again() {
+    killed_force_helper("force-reaped", 42, Kill::Reaped);
+}
+
+/// A forced client unmount that another process ended by a signal gave no
+/// exit status of its own, and a child it started may outlive it: kept the
+/// same way, never asked again (#1242).
+#[test]
+fn a_forced_detach_ended_by_a_signal_is_never_asked_again() {
+    killed_force_helper("force-signaled", 43, Kill::Signaled);
+}
+
+/// How the forced client unmount ends.
+#[derive(Clone, Copy, Debug)]
+enum Kill {
+    /// Killed at its deadline; its exit is not waited for.
+    Running,
+    /// Killed at its deadline; its exit is waited for and recorded.
+    Reaped,
+    /// Ended by a signal before its deadline, with no exit status.
+    Signaled,
+}
+
+fn killed_force_helper(label: &'static str, seed: u8, kill: Kill) {
+    let (send, receive) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let base = base(label);
+        drop(fs::remove_dir_all(&base));
+        fs::create_dir_all(base.join("src")).unwrap();
+        fs::create_dir_all(base.join("mounts")).unwrap();
+        fs::write(base.join("src/file"), b"fixture").unwrap();
+        let table = base.join("mount.table");
+        let count = base.join("force.count");
+        let pidfile = base.join("force.pid");
+        let rig = rig::Rig::new(
+            &base.join("src"),
+            &base.join("work"),
+            Duration::from_secs(5),
+        );
+        let ending = match kill {
+            Kill::Running | Kill::Reaped => "sleep 5",
+            Kill::Signaled => "kill -KILL $$",
+        };
+        let mut config = ExportServingConfig::new(
+            base.join("mounts"),
+            501,
+            20,
+            Mounter {
+                mount: Helper(vec![
+                    "sh".into(),
+                    "-c".into(),
+                    format!("echo '{{dir}}' > {}", table.display()),
+                ]),
+                unmount: Helper(vec!["sh".into(), "-c".into(), "exit 1".into()]),
+                force: Helper(vec![
+                    "sh".into(),
+                    "-c".into(),
+                    format!(
+                        "echo $$ > {}; echo x >> {}; {ending}",
+                        pidfile.display(),
+                        count.display()
+                    ),
+                ]),
+                flush: None,
+            },
+        );
+        (config.helper_wait, config.reap_wait) = match kill {
+            Kill::Running => (Duration::from_millis(100), Duration::ZERO),
+            Kill::Reaped => (Duration::from_millis(100), Duration::from_secs(5)),
+            Kill::Signaled => (Duration::from_secs(5), Duration::ZERO),
+        };
+        config.mount_table = Some(table.clone());
+        let export = Arc::new(ExportServing::start(config));
+        let service = rig.service(export.clone());
+        let (token, _) = attached(&service, rig.branch, seed);
+        assert!(matches!(
+            service.execute_control(&Request::Unmount(UnmountControl {
+                token,
+                discard: true,
+            })),
+            Err(Failure::Retained(_))
+        ));
+        let first = match force(&service, token).unwrap_err() {
+            Failure::Retained(custody) => {
+                let facts = custody.forced.clone().expect("forced facts");
+                assert_eq!(facts.detach, DetachDisposition::Failed);
+                assert!(!custody.force_admitted, "{kill:?}: {custody:?}");
+                let pid: u32 = fs::read_to_string(&pidfile)
+                    .unwrap()
+                    .trim()
+                    .parse()
+                    .unwrap();
+                let reaped = || export.reaped_helpers().iter().any(|(p, _)| *p == pid);
+                let said = |words: &str| custody.detail.contains(words);
+                match kill {
+                    Kill::Running => {
+                        assert!(said("exit not observed"), "{custody:?}");
+                        assert!(!said("exit reaped"), "{custody:?}");
+                    }
+                    Kill::Reaped => {
+                        assert!(said("exit reaped"), "{custody:?}");
+                        assert!(reaped(), "helper {pid} recorded as reaped");
+                    }
+                    Kill::Signaled => {
+                        assert!(said("signal"), "{custody:?}");
+                        assert!(!said("did not finish"), "{custody:?}");
+                    }
+                }
+                format!("{custody:?}")
+            }
+            other => panic!("expected Retained, got {other:?}"),
+        };
+        match force(&service, token).unwrap_err() {
+            Failure::Retained(custody) => assert_eq!(format!("{custody:?}"), first),
+            other => panic!("expected Retained, got {other:?}"),
+        }
+        assert_eq!(runs(&count), 1, "no second helper over a running one");
 
         drop(service);
         drop(rig);

@@ -1,8 +1,11 @@
 //! Commit options, merged Commits and conflict reports on the control wire.
 //!
-//! A conflict report is bounded by the control record. Conflicts and hunk
-//! lines are written while they fit. Text fields are cut at UTF-8 boundaries,
-//! and omitted hunk lines or clipped hunk text set `truncated`.
+//! A conflict report is bounded by the control record. Conflicts, then each
+//! kept conflict's hunks, are written while they fit, and the hunks of one
+//! conflict leave room for the headers of the conflicts after it (#689).
+//! A kept hunk keeps all its lines. Text fields are cut at UTF-8
+//! boundaries, and omitted conflicts or hunks, or clipped hunk text, set
+//! `truncated`.
 use crate::{
     daemon::history::{
         boolean, head, node, outcome, put_head, put_node, put_outcome, put_token, token,
@@ -12,15 +15,15 @@ use crate::{
     wire::{Reader, Writer, LIMIT},
 };
 use layerfs_content::merge::{Conflict, ConflictKind, Hunk, LwwDecision};
-pub use layerfs_history::MAXIMUM_AUTHOR_BYTES;
+pub use layerfs_history::MAXIMUM_CALLER_BYTES;
 use layerfs_history::{CommitId, CommitOutcome, NodeId, MAXIMUM_MESSAGE_BYTES};
 
-/// Whether `author` may be a Commit author (#1104): 1 to
-/// [`MAXIMUM_AUTHOR_BYTES`] bytes with no control character, the rule
+/// Whether `caller` may be a Commit caller (#1104): 1 to
+/// [`MAXIMUM_CALLER_BYTES`] bytes with no control character, the rule
 /// `CommitMeta::check` holds every Commit to.
-pub fn author_is_valid(author: &str) -> bool {
+pub fn caller_is_valid(caller: &str) -> bool {
     let mut meta = layerfs_history::CommitMeta::new(layerfs_history::CommitVia::Files);
-    meta.author = Some(author.to_owned());
+    meta.caller = Some(caller.to_owned());
     meta.check().is_ok()
 }
 
@@ -39,7 +42,7 @@ pub struct CommitControl {
     /// Description of the captured filesystem change.
     pub message: Option<String>,
     /// Who makes the Commit (#1104).
-    pub author: Option<String>,
+    pub caller: Option<String>,
     /// The head the Commit must be made over (`--expected`), as the Branch
     /// answers it: its head Commit, else its base Layer. The publication
     /// checks it in its own transaction; another head is `HeadMoved`.
@@ -91,10 +94,10 @@ pub(crate) fn put_commit_control(
         }
         out.blob(text.as_bytes())?;
     }
-    out.byte(u8::from(value.author.is_some()))?;
-    if let Some(text) = &value.author {
-        if text.len() > MAXIMUM_AUTHOR_BYTES {
-            return Err(ControlError("Commit author"));
+    out.byte(u8::from(value.caller.is_some()))?;
+    if let Some(text) = &value.caller {
+        if text.len() > MAXIMUM_CALLER_BYTES {
+            return Err(ControlError("Commit caller"));
         }
         out.blob(text.as_bytes())?;
     }
@@ -112,8 +115,8 @@ pub(crate) fn commit_control(input: &mut Reader<'_>) -> Result<CommitControl, Co
         }
     };
     let message = text()?;
-    let author = if boolean(input)? {
-        Some(input.text(MAXIMUM_AUTHOR_BYTES)?)
+    let caller = if boolean(input)? {
+        Some(input.text(MAXIMUM_CALLER_BYTES)?)
     } else {
         None
     };
@@ -122,7 +125,7 @@ pub(crate) fn commit_control(input: &mut Reader<'_>) -> Result<CommitControl, Co
         token,
         force,
         message,
-        author,
+        caller,
         expected,
     })
 }
@@ -202,7 +205,7 @@ pub(crate) fn merged(input: &mut Reader<'_>) -> Result<MergedCommit, ControlErro
     })
 }
 
-const KINDS: [ConflictKind; 8] = [
+const KINDS: [ConflictKind; 10] = [
     ConflictKind::Content,
     ConflictKind::AddAdd,
     ConflictKind::ModifyDelete,
@@ -211,6 +214,8 @@ const KINDS: [ConflictKind; 8] = [
     ConflictKind::Binary,
     ConflictKind::Markers,
     ConflictKind::Mode,
+    ConflictKind::TooLarge,
+    ConflictKind::Attribute,
 ];
 
 pub(crate) fn put_lines(out: &mut Writer, lines: &[String]) -> Result<bool, ControlError> {
@@ -236,6 +241,22 @@ pub(crate) fn lines(input: &mut Reader<'_>) -> Result<Vec<String>, ControlError>
     (0..count).map(|_| input.text(TEXT_FIELD_LIMIT)).collect()
 }
 
+/// Bytes a conflict takes before its hunks: path, kind and hunk count.
+fn header_size(conflict: &Conflict) -> usize {
+    conflict.path.len().min(TEXT_FIELD_LIMIT) + 5
+}
+
+/// Bytes a hunk takes: its line, both line counts and its clipped lines.
+fn hunk_size(hunk: &Hunk) -> usize {
+    let lines = |lines: &[String]| -> usize {
+        lines
+            .iter()
+            .map(|line| line.len().min(TEXT_FIELD_LIMIT) + 2)
+            .sum()
+    };
+    8 + lines(&hunk.ours) + lines(&hunk.theirs)
+}
+
 pub(crate) fn put_report(out: &mut Writer, value: &ConflictReport) -> Result<(), ControlError> {
     put_head(out, value.head)?;
     put_head(out, value.base)?;
@@ -245,18 +266,30 @@ pub(crate) fn put_report(out: &mut Writer, value: &ConflictReport) -> Result<(),
         .conflicts
         .iter()
         .scan(0usize, |size, conflict| {
-            *size += conflict.path.len().min(TEXT_FIELD_LIMIT) + 8;
+            *size += header_size(conflict);
             Some(*size)
         })
         .take_while(|size| fits(out, *size))
         .count();
     truncated |= kept < value.conflicts.len();
     out.put(&(kept as u16).to_be_bytes())?;
+    // Headers of the kept conflicts not yet written: their hunks must not
+    // take the room these need.
+    let mut headers: usize = value.conflicts[..kept].iter().map(header_size).sum();
     for conflict in &value.conflicts[..kept] {
+        headers -= header_size(conflict);
         put_text(out, &clip(&conflict.path))?;
         let kind = KINDS.iter().position(|kind| *kind == conflict.kind);
         out.byte(kind.map_or(0, |index| index as u8 + 1))?;
-        let hunks = conflict.hunks.iter().take_while(|_| fits(out, 64)).count();
+        let hunks = conflict
+            .hunks
+            .iter()
+            .scan(2 + headers, |size, hunk| {
+                *size += hunk_size(hunk);
+                Some(*size)
+            })
+            .take_while(|size| fits(out, *size))
+            .count();
         truncated |= hunks < conflict.hunks.len();
         out.put(&(hunks as u16).to_be_bytes())?;
         for hunk in &conflict.hunks[..hunks] {
@@ -293,7 +326,7 @@ pub(crate) fn report(input: &mut Reader<'_>) -> Result<ConflictReport, ControlEr
     for _ in 0..count {
         let path = input.text(TEXT_FIELD_LIMIT)?;
         let kind = match input.byte()? {
-            index @ 1..=8 => KINDS[index as usize - 1],
+            index @ 1..=10 => KINDS[index as usize - 1],
             _ => return Err(ControlError("conflict kind")),
         };
         let hunks = u16::from_be_bytes(input.array()?);

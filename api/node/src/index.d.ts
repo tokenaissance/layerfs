@@ -16,8 +16,6 @@ export type Size = WholeNumber | string;
 export type Content = string | Uint8Array;
 /** Receives each progress update of the call (`{ phase, done, total, alive_ms? }`). */
 export type ProgressHandler = (progress: Value) => void;
-/** Receives command output as it is passed on: a string when the bytes are UTF-8, else a Buffer. */
-export type OutputHandler = (bytes: string | Buffer) => void;
 
 /** The fourteen public refusal codes. */
 export type ErrorCode = "NotFound" | "Exists" | "InUse" | "Busy" | "Unresolved" | "Conflict" | "Dirty" | "Capacity" | "InvalidInput" | "Unsupported" | "Unavailable" | "Stopped" | "Failed" | "Unknown";
@@ -63,7 +61,7 @@ export interface Scope {
 /** What every call's options may carry: `detail` for the long form of its
  * answer (every key, nulls included), `with` for the sections its table
  * entry lists, `log_tag`, an opaque tag (at most 128 bytes) for the
- * call's line in the home's call log, `author`, who makes the call (#1104),
+ * call's line in the home's call log, `caller`, who makes the call (#1104),
  * and `signal`, a standard `AbortSignal` to stop this call. */
 export interface CallOptions {
   detail?: boolean;
@@ -71,9 +69,9 @@ export interface CallOptions {
   log_tag?: string;
   /** Who makes the call, 1 to 255 bytes with no control character; every
    * Commit the call makes records it. Required: when left out, the
-   * process's `LAYERFS_AUTHOR` is used, and a call with neither is refused
+   * process's `LAYERFS_CALLER` is used, and a call with neither is refused
    * `InvalidInput`. */
-  author?: string;
+  caller?: string;
   /** Requests cancellation or cooperative stop for the call. */
   signal?: AbortSignal;
 }
@@ -100,12 +98,7 @@ export interface CallArg {
   repeat?: boolean;
   required?: boolean;
 }
-/**
- * One progress phase of a call (`form.phases`), in order. Where the engines
- * run different phases (`store.compact`, `store.upgrade`) the list is a sqlite
- * Store's run; a PostgreSQL `store.compact` sends `mark`, `build`, `swap`
- * (its commit point), `cleanup`.
- */
+/** One progress phase of a call (`form.phases`), in order. */
 export interface CallPhase {
   name: string;
   commit: boolean;
@@ -124,6 +117,8 @@ export interface CallSpec {
     progress: boolean;
     phases?: readonly CallPhase[];
     quiet: boolean;
+    /** Whether the call is of the write class (made to change state); false for the read class. */
+    writes: boolean;
     profile: "agent" | "full";
   };
 }
@@ -146,7 +141,14 @@ export interface HomeLogOptions extends CallOptions {
   project?: string;
   client?: string;
   tag?: string;
+  store?: string;
   outcome?: string;
+  by?: string;
+  workspace?: string;
+  not_by?: string | readonly string[];
+  not_tag?: string | readonly string[];
+  untagged?: boolean;
+  writes?: boolean;
   since?: WholeNumber;
   limit?: WholeNumber;
   cursor?: string;
@@ -176,6 +178,7 @@ export interface ProjectListOptions extends CallOptions {
 export interface ProjectStatsOptions extends CallOptions {
   branch?: string;
   at?: string;
+  path?: string;
 }
 
 /** Options of `project.doctor`; an unknown option is refused. */
@@ -192,6 +195,7 @@ export interface ProjectVerifyOptions extends CallOptions {
 export interface ProjectExportOptions extends CallOptions {
   branch?: string;
   at?: string;
+  path?: string;
   build_against?: string;
   on_progress?: ProgressHandler;
 }
@@ -268,6 +272,7 @@ export interface FileListOptions extends CallOptions {
 
 /** Options of `file.glob`; an unknown option is refused. */
 export interface FileGlobOptions extends CallOptions {
+  patterns?: readonly string[];
   exclude?: string;
   at?: string;
   limit?: WholeNumber;
@@ -309,7 +314,9 @@ export interface FileBlameOptions extends CallOptions {
 /** Options of `file.write`; an unknown option is refused. */
 export interface FileWriteOptions extends CallOptions {
   mode?: string;
+  create?: boolean;
   expected?: string;
+  unchanged_since?: string;
   message?: string;
 }
 
@@ -319,6 +326,7 @@ export interface FileEditOptions extends CallOptions {
   new_string: string | readonly string[];
   replace_all?: boolean;
   expected?: string;
+  unchanged_since?: string;
   message?: string;
 }
 
@@ -326,6 +334,7 @@ export interface FileEditOptions extends CallOptions {
 export interface FileRmOptions extends CallOptions {
   recursive?: boolean;
   expected?: string;
+  unchanged_since?: string;
   message?: string;
 }
 
@@ -339,18 +348,23 @@ export interface FileMkdirOptions extends CallOptions {
 /** Options of `file.mv`; an unknown option is refused. */
 export interface FileMvOptions extends CallOptions {
   expected?: string;
+  unchanged_since?: string;
   message?: string;
 }
 
 /** Options of `file.cp`; an unknown option is refused. */
 export interface FileCpOptions extends CallOptions {
+  from?: string;
+  overwrite?: boolean;
   expected?: string;
+  unchanged_since?: string;
   message?: string;
 }
 
 /** Options of `file.apply`; an unknown option is refused. */
 export interface FileApplyOptions extends CallOptions {
   expected?: string;
+  unchanged_since?: string;
   message?: string;
 }
 
@@ -411,6 +425,8 @@ export interface SandboxDoctorOptions extends CallOptions {
 /** Options of `workspace.list`; an unknown option is refused. */
 export interface WorkspaceListOptions extends CallOptions {
   sandbox?: string;
+  project?: string;
+  by?: string;
   limit?: WholeNumber;
   cursor?: string;
 }
@@ -422,6 +438,7 @@ export interface WorkspaceMountOptions extends CallOptions {
   path?: string;
   name?: string;
   writeback?: boolean;
+  allow_other?: boolean;
   force?: boolean;
 }
 
@@ -430,9 +447,6 @@ export interface WorkspaceExecOptions extends CallOptions {
   cwd?: string;
   env?: Value;
   stdin?: Content;
-  stream?: boolean;
-  stdout?: OutputHandler;
-  stderr?: OutputHandler;
   on_progress?: ProgressHandler;
 }
 
@@ -752,7 +766,7 @@ export interface FileFamily {
   /** move a path; one Commit */
   mv(project: string, branch: string, from: string, to: string, options?: FileMvOptions): Promise<Result>;
   /** copy a path, a folder with everything in it; one Commit */
-  cp(project: string, branch: string, from: string, to: string, options?: FileCpOptions): Promise<Result>;
+  cp(project: string, branch: string, path: string, to: string, options?: FileCpOptions): Promise<Result>;
   /** apply a unified diff or a list of changes; one Commit, all or none */
   apply(project: string, branch: string, changes: Value, options?: FileApplyOptions): Promise<Result>;
 }

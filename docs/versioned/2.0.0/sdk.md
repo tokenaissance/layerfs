@@ -1,7 +1,7 @@
 # Node and Python
 
-> **Status:** Release candidate for LayerFS 2.0.0 (GitHub pre-release
-> [`v2.0.0-rc.2`](https://github.com/Ephemeral-AI-Lab/layerfs/releases/tag/v2.0.0-rc.2), source-only).
+> **Status:** Released for LayerFS 2.0.0 (GitHub release
+> [`v2.0.0`](https://github.com/Ephemeral-AI-Lab/layerfs/releases/tag/v2.0.0), source-only).
 
 Part of the [2.0.0 manual](README.md). Sources:
 [`api/node/src/index.js`](../../../api/node/src/index.js),
@@ -134,7 +134,7 @@ lfs = layerfs.client(root="/data/lfs", scope={"project": "shop/web", "folder": "
   for the wheel to install. A macOS arm64 wheel and a Linux x64 glibc wheel
   were built and installed on this branch; the Linux arm64 wheel (O20) is
   `NOT_RUN`. The installed artifacts were qualified in
-  [artifact-qualification-2.0.0.md](../../general/artifact-qualification-2.0.0.md).
+  [the 2.0.0 artifact qualification](../../release-notes/2.0.0/artifact-qualification.md).
 
 ```python
 import asyncio

@@ -33,7 +33,7 @@ pub use dispatch::run::entry::{
 pub use dispatch::{
     asks_detail, close, guide, home, json, size, Arg, Asked, Call, CallRef, Calls, Client, Context,
     Families, Family, Form, Kind, Paging, Part, Phase, Place, Policy, Profile, Redact, Run, Scope,
-    Section, AUTHOR, DETAIL, WITH,
+    Section, CALLER, DETAIL, WITH,
 };
 pub use families::families;
 pub use layerfs_home::names;
@@ -102,6 +102,9 @@ pub fn is_cancellable(name: &str) -> bool {
     machinery::is_cancellable(name)
 }
 
+/// Whether the last CLI call's deferred `file apply` input was not JSON.
+#[doc(hidden)]
+pub use layerfs_store::admin::host_worker::write::take_input_not_json;
 /// A write input the CLI has not read yet.
 #[doc(hidden)]
 pub use layerfs_store::admin::host_worker::write::{Input as CliInput, InputKind as CliInputKind};

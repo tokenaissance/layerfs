@@ -324,7 +324,8 @@ const POSTGRESQL_COMMIT: &[Pin] = &[
     },
     Pin {
         scenario: "close",
-        writer: [0, 5, 2, 1],
+        // #389: [0, 4, 1, 1].
+        writer: [0, 4, 1, 1],
         control: [0, 0, 0, 0],
         workspace: [0, 0, 0, 0],
     },
@@ -727,7 +728,7 @@ impl Opened {
     fn commit(&self, workspace: &BoundWorkspace) -> CommitOutcome {
         let success = workspace
             .commit_captured(&CommitOptions {
-                author: None,
+                caller: None,
                 force: false,
                 message: Some("round trips".to_owned()),
                 expected: None,
@@ -919,7 +920,7 @@ fn merge_scenarios(
     let commit = |workspace: &BoundWorkspace| {
         workspace
             .commit_captured(&CommitOptions {
-                author: None,
+                caller: None,
                 force: false,
                 message: Some("merge validation".to_owned()),
                 expected: None,

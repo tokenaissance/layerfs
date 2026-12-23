@@ -21,6 +21,27 @@ use std::time::{Duration, Instant};
 use support::pg::fixture::{FixtureDb, SCHEMA};
 use support::upgrade::{fixtures, hex, manifest_branches, steps, unhex};
 
+#[test]
+fn fixture_selects_its_own_database() {
+    for admin in [
+        "host=localhost user=test dbname=base sslmode=disable",
+        "postgresql://test@localhost/base?sslmode=disable",
+        "postgres://test@localhost",
+        "postgresql://test@localhost/base",
+        "postgresql://test@localhost/base?",
+        "postgresql://test@localhost/base?sslmode=disable&",
+        "postgresql://test@localhost/?dbname=base&sslmode=disable",
+    ] {
+        let original: postgres::Config = admin.parse().unwrap();
+        let url = support::pg::fixture::database_url(admin, "lfs804_test");
+        let fixture: postgres::Config = url.parse().unwrap();
+        assert_eq!(fixture.get_dbname(), Some("lfs804_test"), "{admin}");
+        assert_eq!(fixture.get_user(), original.get_user());
+        assert_eq!(fixture.get_hosts(), original.get_hosts());
+        assert_eq!(fixture.get_ssl_mode(), original.get_ssl_mode());
+    }
+}
+
 fn run(
     db: &FixtureDb,
     cancel: &AtomicBool,
@@ -73,6 +94,12 @@ fn golden_upgrade_keeps_every_head_and_commit_in_two_round_trips() {
         ("golden", "postgresql/v3", 3, "25c261b205"),
         ("golden4", "postgresql/v4", 4, "4"),
         ("golden4u", "postgresql/v4/4-upgraded", 4, "4-upgraded"),
+        ("golden5", "postgresql/v5", 5, "5"),
+        ("golden5u", "postgresql/v5/5-upgraded", 5, "5-upgraded"),
+        ("golden6", "postgresql/v6", 6, "6"),
+        ("golden6u", "postgresql/v6/6-upgraded", 6, "6-upgraded"),
+        ("golden7", "postgresql/v7", 7, "7"),
+        ("golden7u", "postgresql/v7/7-upgraded", 7, "7-upgraded"),
     ] {
         golden(&admin, tag, folder, from, variant);
     }
@@ -99,8 +126,8 @@ fn golden(admin: &str, tag: &str, folder: &str, from: i64, variant: &str) {
     eprintln!("upgrade took {:?}", started.elapsed());
     assert_eq!(report.outcome, UpgradeOutcome::Upgraded);
     assert_eq!(report.engine, "postgresql");
-    assert_eq!((report.format_before, report.format_after), (from, 5));
-    assert_eq!(report.steps, steps(from, 5));
+    assert_eq!((report.format_before, report.format_after), (from, 8));
+    assert_eq!(report.steps, steps(from, 8));
     assert!(report.warnings.is_empty());
     assert_eq!(
         report.work,
@@ -117,7 +144,7 @@ fn golden(admin: &str, tag: &str, folder: &str, from: i64, variant: &str) {
     let format = postgresql_format(&db.url, SCHEMA).unwrap();
     assert_eq!(
         (format.version, format.status),
-        (Some(5), FormatStatus::Current)
+        (Some(8), FormatStatus::Current)
     );
 
     let handles = PostgresHandles::open_read_only(&selection(&db), &binding(&db), [1; 32]).unwrap();
@@ -205,7 +232,7 @@ fn upgraded_store_has_the_frozen_schema_takes_commits_and_passes_the_doctor() {
         layerfs_persistence::internals::postgresql_step_columns(true).1
     );
     assert!(definition.contains(
-        "commit history_serial bigint NO\ncommit attempt bytea YES\ncommit author text YES\n"
+        "commit history_serial bigint NO\ncommit attempt bytea YES\ncommit caller text YES\n"
     ));
 
     let binding = binding(&db);
@@ -267,7 +294,7 @@ fn upgraded_store_has_the_frozen_schema_takes_commits_and_passes_the_doctor() {
             second_parent: None,
             meta: CommitMeta {
                 attempt: Some(attempt),
-                author: Some("agent-a".to_owned()),
+                caller: Some("agent-a".to_owned()),
                 ..CommitMeta::new(CommitVia::Files)
             },
             force: false,
@@ -279,7 +306,7 @@ fn upgraded_store_has_the_frozen_schema_takes_commits_and_passes_the_doctor() {
     };
     let found = history.commit_by_attempt(attempt).unwrap().unwrap();
     assert_eq!(found.id, record.id);
-    assert_eq!(found.meta.author.as_deref(), Some("agent-a"));
+    assert_eq!(found.meta.caller.as_deref(), Some("agent-a"));
 }
 
 /// Applies `edit` (SQL on the Store schema) to a fresh restore and expects
@@ -329,7 +356,7 @@ fn refusals_change_nothing() {
     for (tag, version, word) in [
         ("v2", 2, "schema version 2"),
         ("v1", 1, "schema version 1"),
-        ("newer", 6, "newer than this build"),
+        ("newer", 9, "newer than this build"),
     ] {
         let UpgradeError::Unsupported(text) =
             refused(&admin, tag, &set_version(version), unsupported)
@@ -441,7 +468,7 @@ fn a_cancel_before_message_two_or_while_it_waits_changes_nothing() {
         return;
     };
     // Set in `check`: message 2 is never sent.
-    let db = FixtureDb::restore(&admin, "cancel_check");
+    let db = FixtureDb::restore_from(&admin, "cancel_check", "postgresql/v5");
     let digest = db.digest();
     let cancel = AtomicBool::new(false);
     let request = UpgradeRequest {
@@ -458,9 +485,10 @@ fn a_cancel_before_message_two_or_while_it_waits_changes_nothing() {
     drop(db);
 
     // Set in `convert` while message 2 waits on a lock (an ACCESS EXCLUSIVE
-    // holder of `branch`, which the assert reads): the cancel request stops
-    // it, 57014, and the server rolled back.
-    let db = FixtureDb::restore(&admin, "cancel_wait");
+    // holder of `branch`, which the assert reads after message 2's `NOWAIT`
+    // locks succeeded): the cancel request stops it, 57014, and the server
+    // rolled back.
+    let db = FixtureDb::restore_from(&admin, "cancel_wait", "postgresql/v5");
     let mut holder = db.client();
     holder
         .batch_execute("BEGIN; LOCK TABLE branch IN ACCESS EXCLUSIVE MODE")
@@ -484,24 +512,27 @@ fn a_cancel_before_message_two_or_while_it_waits_changes_nothing() {
         }
     });
     // The cancel request normally lands within milliseconds; on a slow host
-    // the 2 s lock timeout may fire first. Either way nothing changed.
+    // the 2 s lock timeout may fire first. A `Busy` sooner than that would be
+    // a `NOWAIT` refusal, which never reached the wait. Either way nothing
+    // changed.
     let error = answer.unwrap_err();
+    let elapsed = started.elapsed();
     assert!(
-        matches!(error, UpgradeError::Stopped | UpgradeError::Busy(_)),
-        "{error:?}"
+        match &error {
+            UpgradeError::Stopped => true,
+            UpgradeError::Busy(_) => elapsed >= Duration::from_millis(2000),
+            _ => false,
+        },
+        "{error:?} after {elapsed:?}"
     );
-    assert!(
-        started.elapsed() < Duration::from_secs(10),
-        "{:?}",
-        started.elapsed()
-    );
+    assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
     holder.batch_execute("ROLLBACK").unwrap();
     let after: i64 = db
         .client()
         .query_one("SELECT schema_version FROM history_meta", &[])
         .unwrap()
         .get(0);
-    assert_eq!((digest, after), (3, 3));
+    assert_eq!((digest, after), (5, 5));
 }
 
 /// A cancel racing COMMIT: whatever the server answered is the answer, and
@@ -513,7 +544,7 @@ fn a_cancel_racing_commit_follows_the_server() {
     };
     let mut seen = (0, 0);
     for round in 0..4 {
-        let db = FixtureDb::restore(&admin, &format!("race{round}"));
+        let db = FixtureDb::restore_from(&admin, &format!("race{round}"), "postgresql/v5");
         let digest = db.digest();
         let cancel = AtomicBool::new(false);
         let request = UpgradeRequest {
@@ -532,7 +563,7 @@ fn a_cancel_racing_commit_follows_the_server() {
             .get(0);
         match answer {
             Ok(report) => {
-                assert_eq!((report.outcome, version), (UpgradeOutcome::Upgraded, 5));
+                assert_eq!((report.outcome, version), (UpgradeOutcome::Upgraded, 8));
                 seen.0 += 1;
             }
             Err(UpgradeError::Stopped) => {
@@ -543,4 +574,75 @@ fn a_cancel_racing_commit_follows_the_server() {
         }
     }
     eprintln!("upgraded {} cancelled {}", seen.0, seen.1);
+}
+
+/// #389 stage A: upgrading a schema-6 Store whose `object_location` contains a
+/// duplicate `object_id` is refused before building the unique index and
+/// drops zero rows.
+#[test]
+fn upgrade_v6_to_v7_refuses_duplicate_object_id() {
+    let Some(admin) = support::pg::url() else {
+        return;
+    };
+    let db = FixtureDb::restore_from(&admin, "dup_obj_v6", "postgresql/v6");
+    db.client()
+        .batch_execute(
+            "INSERT INTO object_location              (pack_id, canonical_length, role, group_number, record_number, object_id, ancestors)              SELECT pack_id, canonical_length, role, group_number, record_number, object_id, ancestors              FROM object_location LIMIT 1",
+        )
+        .unwrap();
+    let digest = db.digest();
+    let count_before: i64 = db
+        .client()
+        .query_one("SELECT count(*) FROM object_location", &[])
+        .unwrap()
+        .get(0);
+    let err = run(&db, &AtomicBool::new(false)).0.unwrap_err();
+    assert!(
+        matches!(&err, UpgradeError::Failed(msg) if msg.contains("object_location_object_id")),
+        "expected duplicate object_id refusal, got {err:?}"
+    );
+    let version: i64 = db
+        .client()
+        .query_one("SELECT schema_version FROM history_meta", &[])
+        .unwrap()
+        .get(0);
+    let count_after: i64 = db
+        .client()
+        .query_one("SELECT count(*) FROM object_location", &[])
+        .unwrap()
+        .get(0);
+    assert_eq!(version, 6);
+    assert_eq!(count_after, count_before);
+    assert_eq!(db.digest(), digest);
+}
+
+/// #1417: step 7 -> 8 drops `object_location_prefix` and keeps the unique
+/// `object_location_object_id` key, from a schema-7 Store and through the
+/// chain from schema 6.
+#[test]
+fn upgrade_to_v8_drops_the_prefix_index_and_keeps_the_object_id_key() {
+    let Some(admin) = support::pg::url() else {
+        return;
+    };
+    let indexes = |db: &FixtureDb| -> Vec<String> {
+        db.client()
+            .query(
+                "SELECT indexrelid::regclass::text FROM pg_index \
+                 WHERE indrelid = 'object_location'::regclass ORDER BY 1",
+                &[],
+            )
+            .unwrap()
+            .iter()
+            .map(|r| r.get(0))
+            .collect()
+    };
+    for (tag, folder) in [("prefix7", "postgresql/v7"), ("prefix6", "postgresql/v6")] {
+        let db = FixtureDb::restore_from(&admin, tag, folder);
+        assert!(
+            indexes(&db).contains(&"object_location_prefix".to_owned()),
+            "{folder}"
+        );
+        run(&db, &AtomicBool::new(false)).0.expect("upgraded");
+        assert_eq!(indexes(&db), ["object_location_object_id"], "{folder}");
+    }
 }

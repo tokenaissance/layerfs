@@ -277,7 +277,7 @@ fn check_args(
         .map(|arg| renamed(pending, call, arg.get_text("name").unwrap()))
         .collect();
     // a front end's function `on_progress` is the row's `progress`, not
-    // one of its options; exec's output sinks are options of its row
+    // one of its options
     let args: Vec<&layerfs_api::Arg> = (args.iter())
         .filter(|arg| arg.name != "on_progress")
         .collect();
@@ -376,6 +376,12 @@ fn check_entry(pending: &SdkValue, entry: &Call, row: &SdkValue) {
     let flag = |key: &str| at(row, key) == &SdkValue::Bool(true);
     assert_eq!(entry.progress(), flag("progress"), "{call}: progress");
     assert_eq!(entry.quiet, flag("quiet"), "{call}: quiet");
+    // the write class: every row says it, and the entry's is the row's
+    assert_eq!(
+        Some(&SdkValue::Bool(entry.writes)),
+        row.get("writes"),
+        "{call}: writes"
+    );
     assert_eq!(
         Some(entry.profile.word()),
         row.get_text("profile"),
@@ -565,7 +571,7 @@ fn a_migrated_entry_declares_what_its_row_says() {
     }
     // the global options are the specification's
     let globals = list(at(&spec, "global_options"));
-    for name in [layerfs_api::DETAIL, layerfs_api::WITH] {
+    for name in [layerfs_api::DETAIL, layerfs_api::WITH, layerfs_api::CALLER] {
         assert!(globals
             .iter()
             .any(|option| option.get_text("name") == Some(name)));
@@ -1164,7 +1170,7 @@ fn home_log_and_clear_log_answer_in_their_rows_shapes() {
     let newest = &list(at(&short, "items"))[0];
     assert_eq!(
         keys(newest),
-        ["call", "outcome", "logged_at", "error"],
+        ["call", "outcome", "logged_at", "caller", "error"],
         "{newest:?}"
     );
     assert_eq!(newest.get_text("call"), Some("store.get"));
@@ -1252,6 +1258,11 @@ fn the_table_s_json_carries_each_migrated_entry_s_forms() {
         assert_eq!(sections, keys(at(said, "with")), "{name}");
         assert_eq!(entry.paging.word(), said.get_text("paging"), "{name}");
         assert_eq!(
+            Some(&SdkValue::Bool(entry.writes)),
+            said.get("writes"),
+            "{name}: writes"
+        );
+        assert_eq!(
             Some(entry.profile.word()),
             said.get_text("profile"),
             "{name}"
@@ -1337,6 +1348,31 @@ fn store_upgrade_and_the_format_section_are_the_specification_s() {
     assert_eq!(stopped.detail.get("where"), Some(&SdkValue::Null));
 }
 
+/// `workspace.commit --detail`: a traced Commit's `timings` are in the long
+/// form, as answered; the short form leaves them out.
+#[test]
+fn a_commit_s_timings_are_in_its_long_form_only() {
+    let form = layerfs_api::find("workspace.commit").unwrap().form.unwrap();
+    let full = layerfs_workspace::answers::committed(&SdkValue::map([
+        ("kind", SdkValue::text("UpToDate")),
+        ("timings", SdkValue::map([("total_us", SdkValue::Int(123))])),
+    ]));
+    let long = layerfs_api::shape::shape(
+        "workspace.commit",
+        form,
+        &[],
+        full.clone(),
+        &asked(true, &[]),
+    );
+    assert_eq!(keys(&long).last(), Some(&"timings"), "{long:?}");
+    assert!(
+        json::print(&long).contains(r#""timings":{"total_us":123}"#),
+        "{long:?}"
+    );
+    let short = layerfs_api::shape::shape("workspace.commit", form, &[], full, &asked(false, &[]));
+    assert!(short.get("timings").is_none(), "{short:?}");
+}
+
 /// S1 (Ephemeral-AI-Lab/layerfs#896): the doctors and trees calls.json
 /// names are the table's, its check codes are the probes' one list, and
 /// `--fail-on`, exit 1 and the `--full` that left two doctors are said as
@@ -1344,8 +1380,16 @@ fn store_upgrade_and_the_format_section_are_the_specification_s() {
 #[test]
 fn the_doctors_trees_and_fail_on_are_the_specification_s() {
     let spec = read(SPEC);
-    // 26: the global option `author` and the Commit's author (#1104)
-    assert_eq!(spec.get_int("version"), Some(26));
+    // 27: the global option `caller` and the Commit's caller (#1104);
+    // 28: each row's write class and the new `home log` filters;
+    // 29: the file writes' path guards `--create` and `--unchanged-since`;
+    // 30: `commit list`'s `forked_from` and `commit diff`'s `no_text`;
+    // 31: `file cp --from` and `--overwrite`, `file read`'s `size` always;
+    // 32: `file glob`'s object rows and `--patterns`, `commit get`'s short
+    // `root`, `file read --limit` past 2000 and `file grep -i`;
+    // 33: `workspace exec` without `--stream` or output functions (#1274);
+    // 34: `workspace.commit --detail` answers `timings` (layerfs-project#343)
+    assert_eq!(spec.get_int("version"), Some(34));
     assert!(spec.get_text("unfrozen").is_some(), "the unfreeze is said");
     let doctor = at(&spec, "doctor");
     // the doctors and the trees: every one in the table, made by its run

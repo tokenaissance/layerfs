@@ -126,6 +126,35 @@ one statement. Work that grows with the Commit runs before the lane
 `fork`, `merge_branch` and `add_layer` check their expected heads inside their
 own write transaction, which the one writer already orders.
 
+### Merge records
+
+A merge's records (`Store::merge_records`: `branch.merge`, its merge units,
+`branch.publish`'s time stamps and a Commit's merge before the lane) are that
+one operation's working state. They stay in the process doing the work and
+are never sent to the Store: a merge costs the Store no transaction on either
+engine ([`merge_records.rs`](../../../../engine/crates/layerfs-persistence/src/storage/merge_records.rs),
+[`merge_spill.rs`](../../../../engine/crates/layerfs-persistence/src/storage/merge_spill.rs)).
+
+```text
+ records <= RESIDENT_BYTES (8 MiB)   in memory; no statement, no file
+ past it                             one private SQLite file of this operation
+                                     in the spill folder; a 256 KiB write-back
+                                     buffer flushed in one local transaction;
+                                     reads by (kind, key), windows as key ranges
+ end, refusal, panic, kill           the file goes with its one connection
+```
+
+| Rule | Value | Source |
+| --- | --- | --- |
+| Spill folder | the folder of the process's overlay template, set once at assembly (`Store::set_merge_scratch`): the host worker's and SDK's private `layerfs-store-v2-<pid>-<random>/` (in `TMPDIR` when that is on a local disk, else in the home's `tmp/` when the home is one of this build's or a worker's root, else in `TMPDIR`: chosen by that rule alone, and a folder that cannot be made refuses the Store's open `Failed`, never another folder tried; one not on a local disk takes the folder, and merges past the bound there are refused; made as `.layerfs-store-pending-<pid>-<random>/`, locked, then renamed to its name in the same folder, so a sweep never meets one unlocked and concurrent opens never sweep each other's (a process ended between the two leaves an empty pending folder, never removed); locked by its process, removed with its service, and after a kill by the next process making one in the same folder, which removes only this user's unlocked `layerfs-store-v2-*` folders, and only where the folder's locks cover every process (a local disk, tmpfs or overlayfs) and no other user can rename its entries (this user's and private, or sticky); an older build's unlocked `layerfs-store-<pid>-` folders are left to the system), a Sandbox daemon's `overlay/` on the Sandbox's disk, set by the one constructor of every daemon path (opened at startup, installed). Never `TMPDIR` blindly, never `SQLITE_TMPDIR` | [`service.rs`](../../../../engine/crates/layerfs-store-service/src/service.rs), [`admin/open/service.rs`](../../../../control/crates/layerfs-store/src/admin/open/service.rs), [`serving.rs`](../../../../engine/crates/layerfs-daemon/src/application/startup/serving.rs) |
+| Disk only | the folder must pass the Store's filesystem check (ext4, xfs, btrfs; apfs, hfs): a tmpfs folder is never used, and a merge past the bound there is refused `Unsupported`, naming the folder and its filesystem. The check is the SQLite lock allowlist, so a daemon whose folder is on zfs, f2fs or bcachefs refuses a merge past 8 MiB on a PostgreSQL Store too, where it spilled to the server before | [`local_disk.rs`](../../../../engine/crates/layerfs-persistence/src/storage/local_disk.rs) |
+| No name | created `0600` under `.layerfs-merge-<pid>-<random>-<n>`, configured, then unlinked; a process killed between the two leaves the name: in a daemon's `overlay/` the next daemon removes it as it assembles, before any merge (`MergeScratch::sweep` in the daemon's Service constructor), and a host worker's or SDK's folder goes whole (see Spill folder) | [`merge_spill.rs`](../../../../engine/crates/layerfs-persistence/src/storage/merge_spill.rs) |
+| Settings | `locking_mode=EXCLUSIVE`, `journal_mode=MEMORY`, `synchronous=OFF`, `temp_store=MEMORY`, `cache_size` 2 MiB, `mmap_size=0`, each read back; table `record(kind, key, value)` with a rowid and a unique index on `(kind, key)`, so a row up to 4 KiB stays on its page. Every statement (point read, both key windows, put, delete) reads that index: `MergeRecordsWork`'s `spill_scan_steps`, `spill_sorts` and `spill_auto_indexes` (SQLite's statement counters) stay 0, and a test holds them there | same |
+| Memory | at most 8 MiB of records resident; at the spill those plus a 2 MiB page cache; spilled, the 256 KiB buffer, the page cache and one flush's journal in memory | same |
+| Disk | about 1.0 to 1.7 times the operation's peak live record bytes (values of 100 bytes to 60 KiB, random keys), freed at its end; a spill, not a cap. Concurrent operations each have their own | same |
+| Failures | the call is refused with the class as its code and a message in words naming the folder: `Capacity` (`the merge spill in <dir>: …`) for a full disk, `Failed` (`the merge spill in <dir>: disk I/O error`) for a write past a quota or file size limit (SQLite's I/O error), `Unavailable` (`the merge spill in <dir>: …`) for a folder removed or unwritable after assembly, `Unsupported` (`the merge spill directory <dir> is on filesystem tmpfs (0x1021994), not ext4, xfs or btrfs; …`, or `cannot be examined: …`) for one missing or not on a local disk at assembly, `Unavailable` (`this Store was opened without a merge spill directory …`) for a Store with none; nothing is published and nothing is left | same, [`lookup.rs`](../../../../engine/crates/layerfs-store-service/src/lookup.rs) `merge_failure` |
+| Save pack spill (#414) | a PostgreSQL Store's producer hands each Save `MergeScratch::pack_spills`: one more file of this container in the same folder, with the same rules (no name, settings, disk only, goes with its connection), holding the own packs the Save dropped from memory under kind `PACK` (`0x5041434b`), keyed by the big-endian pack id, each put its own local transaction. The Save decides once, at its first drop, whether it spills: not if the folder is gone (removed since assembly), or if its disk has less free (`statvfs`) than what every spill in the process may still write (4 GiB less what they hold, the smaller of a read before and one after `statvfs`) plus a 1 GiB floor; such a Save reads the Store as before, counted `spill_off`, not an error. Spilling Saves then keep the floor, less at most one pack (about 16 MiB) per spilling Save. Disk: at most 2 GiB or 65,536 packs per Save and 4 GiB for every Save in the process together, in file bytes (an atomic budget charged each pack plus 8 KiB and about 0.1% for its pages, which are 4 KiB, set and read back, at each put and given back when the spill drops); a bound reached stops new puts, not the Save. Failures: a folder that is there but cannot be used, and a refused open, put or read fail the Save with that refusal (`... the pack spill in <dir>: ...`), as a merge spill fails its merge, and a record missing or not authenticating fails it `Integrity` | [`pack_spill.rs`](../../../../engine/crates/layerfs-persistence/src/storage/pack_spill.rs), [`store/handle.rs`](../../../../engine/crates/layerfs-store-service/src/store/handle.rs) `producer` |
+
 ## Invariants
 
 | Rule | Enforced by |
@@ -160,7 +189,7 @@ A PostgreSQL Store has no profile; its write setting is `synchronous_commit`.
 | Limit or failure | Value or error | Source |
 | --- | --- | --- |
 | Platform for SQLite | macOS or Linux; elsewhere `BackendUnavailable` | [`sqlite.rs`](../../../../engine/crates/layerfs-persistence/src/config/sqlite.rs) |
-| Direct opening for Store calls | Linux on ext4, xfs or btrfs, macOS on apfs or hfs (one shared kernel); else `Unsupported`, no fallback | [`kernel_guard.rs`](../../../../engine/crates/layerfs-store-service/src/store/kernel_guard.rs) |
+| Direct opening for Store calls | Linux on ext4, xfs or btrfs, macOS on apfs or hfs (one shared kernel); else `Unsupported`, no fallback. A directory on 9p (a WSL2 Windows drive under `/mnt`) is refused for that place before its mode is checked, since 9p shows `0777` whatever `chmod` does | [`kernel_guard.rs`](../../../../engine/crates/layerfs-store-service/src/store/kernel_guard.rs) |
 | Cross-process writers (Linux and macOS) | Directory `flock` on the Store's parent directory; an uncoordinated raw SQLite writer still gets SQLite `Busy` | [`writer_admission.rs`](../../../../engine/crates/layerfs-persistence/src/backend/sqlite/lane/writer_admission.rs) |
 | PostgreSQL lane wait | `lock_timeout_ms`, default 30,000; then `Busy` | [`postgresql_options.rs`](../../../../engine/crates/layerfs-persistence/src/config/postgresql_options.rs) |
 | Rows per publication or `reserve` | `TRANSACTION_ROW_LIMIT` 8,191 | [`publication.rs`](../../../../engine/crates/layerfs-persistence/src/storage/publication.rs) |
@@ -170,7 +199,7 @@ A PostgreSQL Store has no profile; its write setting is `synchronous_commit`.
 | Signature ring | 8,192 slots | [`signatures.rs`](../../../../engine/crates/layerfs-persistence/src/storage/metadata/signatures.rs) |
 | SQLite disk margin | a pack batch must leave `STORE_HEADROOM_BYTES` (64 MiB) after counting its bytes twice; else `Capacity` | [`headroom.rs`](../../../../engine/crates/layerfs-persistence/src/backend/sqlite/lifecycle/headroom.rs) |
 | Schema version 1 Store (SQLite `user_version` 16–18, 22–24, a 1.x Store) | refused at open by name (`SchemaVersion1`); nothing converts it: `store upgrade` has no step for it and the schema-1 conversion was removed (owner, 2026-11-25, #804); PostgreSQL version 1 is `Integrity` | [`error.rs`](../../../../engine/crates/layerfs-persistence/src/backend/error.rs), [`connection.rs`](../../../../engine/crates/layerfs-persistence/src/backend/sqlite/session/connection.rs) |
-| Schema version 2 Store (SQLite `user_version` 36–38, 42–44; PostgreSQL `SCHEMA_VERSION` 3), written before each Commit recorded its attempt (#776 R1) | refused at open by name (`SchemaVersion2`, `PostgresSchema3`: "not opened by this release; upgrade it in place with `layerfs store upgrade <store>`"); converted only by that call, in one transaction (see [Format upgrade](#format-upgrade)) | [`error.rs`](../../../../engine/crates/layerfs-persistence/src/backend/error.rs), [`connection.rs`](../../../../engine/crates/layerfs-persistence/src/backend/sqlite/session/connection.rs), [`postgresql/schema.rs`](../../../../engine/crates/layerfs-persistence/src/backend/postgresql/schema.rs) |
+| Outdated Store: SQLite schema version 2 (`user_version` 36–38, 42–44), 3 (56–58, 62–64) or 4 (76–78, 82–84); PostgreSQL `SCHEMA_VERSION` 3, 4 or 5; written before each Commit recorded its attempt (#776 R1), its author (#1104) or, under that name, its caller | refused at open by name (`SchemaVersion2`, `SchemaVersion3`, `SchemaVersion4`, `PostgresSchema3`, `PostgresSchema4`, `PostgresSchema5`: "not opened by this release; upgrade it in place with `layerfs store upgrade <store>`"); converted only by that call, in one transaction (see [Format upgrade](#format-upgrade)) | [`error.rs`](../../../../engine/crates/layerfs-persistence/src/backend/error.rs), [`connection.rs`](../../../../engine/crates/layerfs-persistence/src/backend/sqlite/session/connection.rs), [`postgresql/schema.rs`](../../../../engine/crates/layerfs-persistence/src/backend/postgresql/schema.rs) |
 | Work in the lane that grows with tree size, history or Branch count | a defect; lineage walks follow runs, not history length | [`records.rs`](../../../../engine/crates/layerfs-persistence/src/history/lineage/records.rs) |
 
 | `BackendError` | `PersistenceError` | `HistoryError` | Meaning |
@@ -183,8 +212,8 @@ A PostgreSQL Store has no profile; its write setting is `synchronous_commit`.
 | `Capacity` | `Refused "Capacity"` | `Capacity("persistence")` | A bound or the disk margin was reached |
 | `Integrity` | `Malformed` | `Integrity("persistence")` | Stored or supplied data broke a rule |
 | `SchemaVersion1` | `Refused` (no upgrade) | `Integrity` | A schema version 1 SQLite Store |
-| `SchemaVersion2` | `Refused` (names `store upgrade`) | `Integrity` | A schema version 2 SQLite Store (no Commit attempt) |
-| `PostgresSchema2`, `PostgresSchema3` | `Refused` (version 2: create a new Store; version 3: names `store upgrade`) | `Integrity` | A PostgreSQL Store of schema version 2 or 3 |
+| `SchemaVersion2`, `SchemaVersion3`, `SchemaVersion4` | `Refused` (names `store upgrade`) | `Integrity` | A SQLite Store of schema version 2 (no Commit attempt), 3 (no Commit author) or 4 (the Commit caller still named `author`) |
+| `PostgresSchema2`, `PostgresSchema3`, `PostgresSchema4`, `PostgresSchema5` | `Refused` (version 2: create a new Store; versions 3 to 5: names `store upgrade`) | `Integrity` | A PostgreSQL Store of schema version 2, 3 (no Commit attempt), 4 (no Commit author) or 5 (the Commit caller still named `author`) |
 | `UnsupportedSchemaVersion` | `Refused` | `Unsupported` | Diagnostic open of an unknown layout |
 | `Unknown` | `Uncertain` | `UnknownOutcome` | Outcome unknown; session quarantined, its connection closed and the writer lane released ([SQLite](sqlite.md#quarantine), [PostgreSQL](postgresql.md#session)); the PostgreSQL Store service's writer and readers reopen at their next call ([writer reopen](postgresql.md#writer-reopen)) |
 
@@ -214,7 +243,7 @@ and refuses anything else before cargo starts.
 
 | Page | What it covers |
 | --- | --- |
-| [SQLite](sqlite.md) | The SQLite backend: schema, sessions, lane, profile, checkpoints, seal, snapshot, heads, acquisition and merge records. |
+| [SQLite](sqlite.md) | The SQLite backend: schema, sessions, lane, profile, checkpoints, seal, snapshot, heads, acquisition and the former merge tables. |
 | [PostgreSQL](postgresql.md) | The PostgreSQL backend: schema, open checks and authority, connections, transactions, publication, acquisition, access and status. |
 | [Diagnostics](diagnostics.md) | Read-only Store audits: observations, the SQLite and PostgreSQL audits, table coverage and the structural fallback. |
 | [Testing](testing.md) | The filesystem the Store suites need, the harness that enforces it, and the PostgreSQL test server. |
@@ -234,18 +263,23 @@ is derived from the current schema constants. Anything else is refused
 | Engine | Format (raw) | Step | Status |
 | --- | --- | --- | --- |
 | SQLite | 2 (`user_version` 36–38, 42–44) | 2 → 3: `commit.attempt` appended (`ALTER TABLE … ADD COLUMN`), `commit_attempt`, the two `schema_version=` CHECK texts rewritten, `user_version` +20, `history_meta` records the schema-3 source and the live definition | accepts source (d) (91635f51f8 through dcd0fa2c30) in two variants, each with its fixture: `d` (every row as the frozen scripts write it) and `d-appended` (the position columns the schema-2 open migrations appended end their tables; the owner's Stores) |
-| SQLite | 3 (56–58, 62–64) | — | latest |
+| SQLite | 3 (56–58, 62–64) | 3 → 4 (#1104): `commit.author` appended (`ADD COLUMN`, null or 1 to 255 bytes), the version CHECK texts rewritten, `user_version` +20, `history_meta` records the schema-4 source and the live definition | variants `3` (a fresh schema-3 Store) and `3-upgraded` (what step 2 → 3 left) |
+| SQLite | 4 (76–78, 82–84) | 4 → 5: `RENAME COLUMN author TO caller` (the column keeps its place; its CHECK is rewritten with the name), the version CHECK texts rewritten, `user_version` +20, `history_meta` records the schema-5 source and the live definition | variants `4` (a fresh schema-4 Store) and `4-upgraded` (what step 3 → 4 left) |
+| SQLite | 5 (96–98, 102–104) | — | latest |
 | SQLite | 1, transient 39–41/45–47, retired 1–15 | none | refused by name |
-| SQLite | above 64 (a LayerFS `application_id`) | none | `newer`, refused with `upgrade::NEWER` ("newer than this build"), never as outdated |
+| SQLite | above 104 (a LayerFS `application_id`) | none | `newer`, refused with `upgrade::NEWER` ("newer than this build"), never as outdated |
 | PostgreSQL | 3 | 3 → 4: `commit.attempt`, `commit_attempt`, the version CHECKs dropped and re-added, `catalog_incarnation` + 1 | accepts the source written after the `25c261b205` revert, with or without the acquisition tables |
-| PostgreSQL | 4 | — | latest |
+| PostgreSQL | 4 | 4 → 5 (#1104): `commit.author` with its 1 to 255 byte CHECK `commit_author_check`, the version CHECKs dropped and re-added, `catalog_incarnation` + 1 | variants `4` (a fresh schema-4 Store) and `4-upgraded` (what step 3 → 4 left) |
+| PostgreSQL | 5 | 5 → 6: `RENAME COLUMN author TO caller` and `RENAME CONSTRAINT commit_author_check TO commit_caller_check`, the version CHECKs dropped and re-added, `catalog_incarnation` + 1 | variants `5` (a fresh schema-5 Store) and `5-upgraded` (one the chain brought to schema 5 through step 3 → 4) |
+| PostgreSQL | 6 | — | latest |
 | PostgreSQL | 1, 2 | none | refused by name |
+| PostgreSQL | above 6 | none | `newer`, refused as newer than this build, never as outdated |
 
 The format is read without a full open (`sqlite_format`: the header as the
 newest committed WAL frame of page 1 shows it, or the main file; no lock and
 no connection; `postgresql_format`: one connect and one `SELECT`), so it
 works on a Store this build refuses. An upgraded Store's `attempt` column
-ends the `commit` column list; open compares against the Store's own live
+(and, from a schema-3 Store, its `caller` after it) ends the `commit` column list; open compares against the Store's own live
 definition, and the doctor's schema checks admit that order beside the
 shipped one ([`schema.rs`](../../../../engine/crates/layerfs-persistence/src/backend/sqlite/diagnostic/schema.rs),
 [`diagnostic/schema.rs`](../../../../engine/crates/layerfs-persistence/src/backend/postgresql/diagnostic/schema.rs)).

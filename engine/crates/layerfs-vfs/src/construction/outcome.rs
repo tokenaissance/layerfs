@@ -69,9 +69,6 @@ pub struct CapturedNamespaceWork {
     pub metadata_built: u64,
     /// Base metadata trees patched with the row's mode and mtime only.
     pub metadata_patched: u64,
-    /// Kept-base (mtime-only) inodes whose live row was carried past the
-    /// install (STORAGE_BATCH_SPEC §4.8).
-    pub live_rows_kept: u64,
     /// Fresh files whose whole-content digest was recorded in the Store.
     pub digests_recorded: u64,
     /// Fresh files that reused a saved root with the same bytes (#364).
@@ -139,6 +136,10 @@ pub struct CapturedNamespaceWork {
     pub backing_calls: u64,
     pub backing_keys: u64,
     pub backing_ns: u64,
+    /// Sum of the changed files' `chunk_ns`: the consumer's wall outside the
+    /// reads of whole-file runs (chunking, hashing, mapping and accepting),
+    /// inside `file_ns`. Raw wall, an observation only.
+    pub file_chunk_ns: u64,
 }
 /// Exact retained reader, operation owner and first-original failure for the
 /// caller's fences. Exactly one of `file`, `failure` and `records.failure`

@@ -211,7 +211,7 @@ Node    await layerfs.sandbox.get(sandbox, { with })
 | `workspaces[]` long | `workspace, branch, running, state, op, reason, fix, path, commit, base_layer, mounted_at, branch_moved, pending_merge, commands, id` |
 | `workspaces[].running[]` short | each a `exec` |
 | `workspaces[].commands[]` short | `exec` |
-| `workspaces[].commands[]` long | `exec, started_at, program, tag` |
+| `workspaces[].commands[]` long | `exec, started_at, program, tag, caller` |
 | `--with stats` | adds `daemon`, `usage`, `usage_reason`, `daemon_capacity`, `workspaces` |
 | call | writes one call-log line; MCP `admin` |
 
@@ -239,7 +239,7 @@ Each Workspace is named by its handle `workspace` (`<sandbox>:<name>`), its
 (`busy` with `op.name` `mount`, `commit` or `unmount`; `broken` with
 `fix: layerfs workspace unmount <workspace> --discard --force`). The long
 row adds `path`, `commit`, `base_layer`, `mounted_at`, `branch_moved`,
-`pending_merge`, `commands` (`[{exec, started_at, program, tag}]`; no
+`pending_merge`, `commands` (`[{exec, started_at, program, tag, caller}]`; no
 argument or environment value is shown) and `id`. The Sandbox's long form
 adds `sandbox`, `stores` (the Stores its daemons serve), `machine, platform, image, backend, route,
 created_at`, `workspace_capacity` (K: the create's `--workspaces`, else
@@ -311,8 +311,11 @@ worker holds on a machine, which hands them back to the caller to end with
 the Store's own URL when it could not dial a PostgreSQL Store's), and each one it could not end is a `left`
 sentence naming why and what ends it there
 ([`mount_intents.rs`](../../../../control/crates/layerfs-sandbox/src/lifecycle/mount_intents.rs)).
-Nothing else ends a mount intent: `store compact` and the other GC calls
-settle only an intent the Store's admission proves unowned.
+Outside a Workspace's own unmount and the close of a gone daemon (which ends
+its Workspaces' the same way once its process is stopped or proven gone,
+[sandboxes](../../control/sandboxes/README.md)), nothing else ends a mount
+intent: `store compact` and the other GC calls settle only an intent the
+Store's admission proves unowned.
 `outcome` (long form) is `removed`, `already_gone` (its runtime was gone, or
 it never recorded one; `left` says what may remain). A Sandbox of the
 retired docker backend is also `already_gone`: its records go, and `left`

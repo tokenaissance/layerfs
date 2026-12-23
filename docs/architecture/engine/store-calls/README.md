@@ -202,6 +202,7 @@ files::commit(service, project, branch, changes, message)
 | `mkdir` | `path`, `mode?` | Create with missing parents; `mode` default 0o755, parents 0o755. | [`change/mutation.rs`](../../../../engine/crates/layerfs-store-service/src/filesystem/change/mutation.rs) |
 | `chmod` | `path`, `mode` | Set permission bits. | same |
 | `rm`, `cp`, `mv` | `path` / `from`, `to` | Recursive remove; recursive copy keeping hard links; one rename. Overlap and an existing `to` are refused. | [`change/recursive.rs`](../../../../engine/crates/layerfs-store-service/src/filesystem/change/recursive.rs) |
+| `cp` | `from`, `to`, `at?`, `overwrite?` | `at` (a Branch, `main`, or a Commit id or prefix) reads `from` in that Commit's tree instead of the overlay; `overwrite` replaces an existing `to`: a file onto a file is refilled in place, as a write compares and rewrites its pieces, anything else is removed recursively first. | [`change/copy_at.rs`](../../../../engine/crates/layerfs-store-service/src/filesystem/change/copy_at.rs) |
 
 A path is absolute, at most 4096 bytes, without NUL, trailing `/`, empty,
 `.` or `..` components; a mode is 0..=0o7777, and set-ID or sticky bits on a
@@ -215,6 +216,23 @@ map lives in the private overlay's indexed operation records (kind
 private overlay; serials come from the Store's pooled reservation
 ([`store/ports.rs`](../../../../engine/crates/layerfs-store-service/src/store/ports.rs)).
 The Commit itself is the Workspace Commit; see [Commit](../commit/README.md).
+
+**Copies from another tree.** A `cp` with `at` resolves `at` once per call
+and reference, at its first copy, as `commit.diff` resolves its references
+(`resolve::reference`: `main`, a Branch, else a Commit; `NoSuchBranch`,
+`NoSuchCommit`), to the one node it stands at, and opens that node's tree
+with its markers (`copy_at::Sources`). The source path is looked up there
+(`NoSuchPath` naming `<ref>@<short id>`, `Removed` when hidden), a folder
+walked with the read calls' bounded `Walker` (one directory window per
+level; hidden entries skipped), and each entry made in the overlay: a
+folder or file with the source's mode, a symlink with its target, a file's
+bytes read through one `FileView` per file in `READ_WINDOW` pieces; a file
+with several names (`namespace_ref_count` > 1) is linked through the same
+operation-record map. The bytes stay in the Store process; the overlay has
+no operation that binds a committed content root to a new inode, so they
+are written, and the Commit's chunking finds the content objects the Store
+already holds (identical chunks have one id) and stores none again. The
+plan walks only `to` for such a `cp`.
 
 **Path walks.** A change resolves its paths from the root, overlay first,
 with a full stat of each component on a Store that plans no reads (SQLite:
@@ -253,7 +271,7 @@ paths with per-level reads. Answers are the same; only its round trips on
 PostgreSQL differ.
 
 **Binding by name.** A call on a named Branch other than `main` without
-`expected` binds through `Store::bind_named_private`: on PostgreSQL the
+`expected` or `unchangedSince` binds through `Store::bind_named_private`: on PostgreSQL the
 writer's one named snapshot statement and the admission message, on SQLite
 the Workspace reader's named snapshot, with no control-reader read (#818
 W2). The refusal order stays the lookups': a refused `branch` argument,
@@ -267,6 +285,30 @@ the project and Branch; only then do its `NoSuchProject` /
 `NoSuchBranch` answer with the lookups' texts, and its snapshot read
 failure as a lookup read failure, also when the reader's close after it
 failed.
+
+**Path guards.** `create` and `unchangedSince` are checked, as `expected`
+is, against the node the private Workspace bound to
+([`change/guard.rs`](../../../../engine/crates/layerfs-store-service/src/filesystem/change/guard.rs)).
+`unchangedSince` names a Commit of the project (an id or a prefix) that
+must be an ancestor of that node (`NotInHistory` otherwise), resolved before
+any change. Each change records the paths it changes (a folder that `rm`
+removes recursively, `mv` moves away or `cp` copies onto, with everything
+under it); after the last change those paths are looked up in the bound
+tree and the Commit's tree, each through the project's markers at its own
+node's serial, and any that differs (kind, content or metadata; a folder
+walked serial by serial while its listings are one object) refuses the call
+`Conflict` with `reason` `changed` and the paths as `conflicts`. A path absent
+at both is the same. `create` asks the private overlay, before a write,
+whether its path exists, and refuses `Conflict` with `reason` `exists`.
+Nothing is committed on either refusal. A Commit that lands after the bind
+merges with the call's change at its Commit, where a path both changed
+conflicts.
+
+**Change refusals.** A refused change's detail carries its `index` in the
+call's list and, when it was read, its `op` and `path` (`from` for `cp` and
+`mv`, with `to`); a key the refusal already sets is kept. A `cp` with `at`
+is not checked against the bound tree's hidden paths: its source is the
+other tree's.
 
 **Hidden paths.** The private overlay already whiteouts a path a
 `project.remove_file` marker hides, so `edit` and a `cp` source that come
@@ -287,7 +329,7 @@ marker read still refuses every change (SPEC D16).
 | --- | --- | --- |
 | `branch.fork` | One Branch row through the catalog; no tree copied, no object read. Source is `main`'s head Layer, a Branch, or a Commit/Layer id. `ReservedName`, `NameTaken`. | [`history/branch.rs`](../../../../engine/crates/layerfs-store-service/src/history/branch.rs) |
 | `branch.merge` | Reuses a descendant node when no new or changed file contents need timestamps. Divergent sides use the merge base (`NoMergeBase`), optional merge units and `merge_roots` with the destination's `/.lww` rules. A new merge Commit stamps changes against the destination's visible root and records the same clock. Save finish and binding records precede the checked history write. A conflict drops the Save and answers `Conflict`. | same, [`history/merge_units.rs`](../../../../engine/crates/layerfs-store-service/src/history/merge_units.rs) |
-| `branch.publish` | Checks the fork and expected head, then prepares a destination-relative root with the merge timestamp pass under a shared GC intent, before entering the publication lane. `add_layer_with_root` checks the same stack head, the Branch base and source ancestry, and installs one Layer with the prepared root and original source provenance. An already published Commit reuses its Layer. `Added` (first 50 overwritten Layers reported), `UpToDate`, `NoChanges`. | [`history/branch.rs`](../../../../engine/crates/layerfs-store-service/src/history/branch.rs) |
+| `branch.publish` | Checks the fork and expected head, then prepares a destination-relative root with the merge timestamp pass under a shared GC intent (a merge intent naming the published Branch, phase `publish`), before entering the publication lane. The intent keeps removals, compactions and Inits of the project out; it never refuses a mount or a file write on any Branch, since a mount also only holds GC away and a merge already admits beside live mounts. `add_layer_with_root` checks the same stack head, the Branch base and source ancestry, and installs one Layer with the prepared root and original source provenance. An already published Commit reuses its Layer. `Added` (first 50 overwritten Layers reported), `UpToDate`, `NoChanges`. | [`history/branch.rs`](../../../../engine/crates/layerfs-store-service/src/history/branch.rs) |
 | `branch.list_commits`, `project.list_branches` | Newest first / byte-name order; catalog pages of `MAXIMUM_PAGE_RECORDS` (128). | same |
 | `branch.commits`, `branch.get_commit` | Saved history from a Branch-qualified pin (`resolve_context`): `main` follows publication Layers, a Branch its Commit parents; a Commit outside the Branch history is `NoSuchCommit`. | [`history/saved.rs`](../../../../engine/crates/layerfs-store-service/src/history/saved.rs), [`src/families/commits.rs`](../../../../engine/crates/layerfs-store-service/src/families/commits.rs) |
 
@@ -309,6 +351,12 @@ lane ([`store/open.rs`](../../../../engine/crates/layerfs-store-service/src/stor
 A session whose demand had an unknown outcome keeps that failure, refuses
 later demands and never returns to the idle pool
 ([`bind/reader.rs`](../../../../engine/crates/layerfs-store-service/src/workspace/bind/reader.rs)).
+A Workspace reader whose opening failed holds no slot: the refused bind
+frees it, and the failed opening kept no reader or connection, so the
+daemon's connection bound (`IDLE_READERS`) is unchanged. An opening with an unknown outcome
+stays recorded (`ReadServiceWork::opening_failures`, one entry per
+identity for the service's life), and that identity is refused
+`ReadAdmission(Stopped)` from then on (#1250).
 A PostgreSQL Store opens with shared readers; an idle one is checked
 (`StoreReader::usable`) before reuse and dropped, not retried, if it fails.
 
@@ -319,7 +367,7 @@ not in `methods::call`, and in this repository only tests call it.
 
 | Call | Answer | Source |
 | --- | --- | --- |
-| `project.get_history` | Branches, newest Commits and Layers, `version` digest (`unchanged` when `since` matches); 56 KiB answer, 12 KiB for Layers. The daemon's `sandbox.list_workspaces` uses the same snapshot with its Workspaces, or, asked with `history: false`, lists its Workspaces alone (`workspaces`) with none of the history read. | [`operator/list_workspaces.rs`](../../../../engine/crates/layerfs-store-service/src/families/operator/list_workspaces.rs) |
+| `project.get_history` | Branches, newest Commits and Layers, `version` digest (`unchanged` when `since` matches); 56 KiB answer, 12 KiB for Layers. The daemon's `sandbox.list_workspaces` uses the same snapshot with its Workspaces, or, asked with `history: false`, lists its Workspaces alone (`workspaces_for_stack`, given the project's stack the daemon read) with none of the history read. | [`operator/list_workspaces.rs`](../../../../engine/crates/layerfs-store-service/src/families/operator/list_workspaces.rs) |
 | `project.get_storage`, `branch.list_commit_storage`, `project.list_overwritten` | Publication counters, per-Commit bytes, overwritten Layers; never scans the object catalog. `branch.list_commit_storage` accepts the authenticated `nextAfter` token as `after`. The token binds the branch identity and its exact head. A moved head or a different branch requires starting a new listing. Legacy `pagePos` remains supported; `after` with `pagePos` is `InvalidInput`, and a page read by `after` answers `nextPagePos: null` and continues by `nextAfter` alone. | [`operator/storage.rs`](../../../../engine/crates/layerfs-store-service/src/families/operator/storage.rs) |
 | `fs.get_storage`, `fs.list_revisions` | A path's size and revisions along first parents; the count stops at 1000 (`revisionsMore`). `fs.list_revisions` accepts the authenticated `nextAfter` token as `after` to resume at the last returned node's parent. The token binds the resolved snapshot and requested path. To keep paging after a Branch moves, pass its original snapshot as `commit`. Legacy `pagePos` remains supported, with the same `after` rules as `branch.list_commit_storage`. | [`operator/files.rs`](../../../../engine/crates/layerfs-store-service/src/families/operator/files.rs) |
 
@@ -344,7 +392,7 @@ not in `methods::call`, and in this repository only tests call it.
 | --- | --- | --- |
 | Unsupported directory, platform or filesystem | `OpenRefusal::Unsupported`, nothing opened or created | [`kernel_guard.rs`](../../../../engine/crates/layerfs-store-service/src/store/kernel_guard.rs) |
 | Store file absent | `OpenRefusal::Missing` | [`service.rs`](../../../../engine/crates/layerfs-store-service/src/service.rs) |
-| Store of an older schema version (SQLite 2, PostgreSQL 2 or 3; #776) | `OpenRefusal::Outdated` with the persistence refusal's exact status (`layerfs_persistence::outdated_store`), nothing opened or changed; control answers it `OldStore` (public `Unsupported`) with a fix | same |
+| Store of an older schema version (SQLite 2 to 4, PostgreSQL 2 to 5; #776) | `OpenRefusal::Outdated` with the persistence refusal's exact status (`layerfs_persistence::outdated_store`), nothing opened or changed; control answers it `OldStore` (public `Unsupported`) with a fix | same |
 | Private Workspaces per process | 64; then `Capacity` | same |
 | Overlay maintenance stopped | `bind` refuses | same |
 | `pageSize` | 1..=1000, default 50 | [`families/args.rs`](../../../../engine/crates/layerfs-store-service/src/families/args.rs), [`paged/query.rs`](../../../../engine/crates/layerfs-store-service/src/filesystem/paged/query.rs) |

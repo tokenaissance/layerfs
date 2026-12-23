@@ -47,8 +47,15 @@ impl Helper {
 
 pub(super) enum Ran {
     Done,
+    /// The helper exited with its own failure status and said `busy`.
     Busy(String),
+    /// The helper exited with its own failure status, or never started.
     Failed(String),
+    /// The helper ended on a signal it did not exit with: another process's
+    /// kill (an OOM kill, an external `kill`) or a crash. Its effects are
+    /// failed as for `Failed`, but a child it started (Linux `umount.nfs`)
+    /// may outlive it.
+    Signaled(String),
     /// Timeout or observation failure after spawn: effects are not known.
     /// The flag says whether the killed helper's exit was then observed: a
     /// helper still running may still be inside the kernel's unmount.
@@ -62,6 +69,14 @@ impl Ran {
     /// the mount's end.
     pub fn ended(&self) -> bool {
         !matches!(self, Ran::Interrupted(_, false))
+    }
+    /// Whether the helper answered with its own exit status (busy or failed),
+    /// or never started, so nothing it began can still be in the kernel's
+    /// unmount and asking for it again cannot overlap it (#1230). A helper
+    /// that ended on a signal never counts, nor one killed at its deadline,
+    /// reaped or not ([`ended`](Self::ended) may still be true for both).
+    pub fn answered(&self) -> bool {
+        matches!(self, Ran::Busy(_) | Ran::Failed(_))
     }
 }
 
@@ -176,8 +191,14 @@ impl Helpers {
         match status {
             Ok(status) if status.success() => Ran::Done,
             Ok(status) => {
-                let detail = format!("{status}: {}", without_advice(output.trim()));
-                if output.to_ascii_lowercase().contains("busy") {
+                let detail = format!(
+                    "{status}: {}{}",
+                    without_advice(output.trim()),
+                    refused_cause(&output)
+                );
+                if status.code().is_none() {
+                    Ran::Signaled(detail)
+                } else if output.to_ascii_lowercase().contains("busy") {
                     Ran::Busy(detail)
                 } else {
                     Ran::Failed(detail)
@@ -251,6 +272,28 @@ fn without_advice(output: &str) -> String {
         .map(|line| line.strip_suffix(DISKUTIL_ADVICE).unwrap_or(line))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The end of what macOS `umount` prints when the kernel refuses the
+/// `unmount(2)` call itself: `unmount(<path>): Operation not permitted`.
+const REFUSED: &str = "): Operation not permitted";
+
+/// Where such a refusal's cause is (#1243): a macOS policy that refuses an
+/// unmount writes its name to the kernel log, and its System Policy judges
+/// the helper as the app whose process started this daemon, not as the
+/// caller, so the caller's own `umount` may pass.
+const REFUSED_CAUSE: &str = "; a macOS policy that refused it is named in the kernel log (`log show --last 1h --predicate 'sender == \"Sandbox\" AND eventMessage CONTAINS \"file-unmount\"'`), and a `System Policy` refusal judges this helper as the app that started the daemon";
+
+/// [`REFUSED_CAUSE`] when a line of the helper's answer is macOS `umount`'s
+/// kernel refusal; empty for every other answer.
+fn refused_cause(output: &str) -> &'static str {
+    let refused = (output.lines())
+        .any(|line| line.contains("unmount(") && line.trim_end().ends_with(REFUSED));
+    if refused {
+        REFUSED_CAUSE
+    } else {
+        ""
+    }
 }
 
 fn drain(pipes: &mut [Box<dyn Read>], output: &mut Vec<u8>) {

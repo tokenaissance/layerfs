@@ -22,10 +22,11 @@ use std::{
     time::Duration,
 };
 
-/// One receive loop per connection. The kernel hands a request to the loop
-/// that has waited longest, so a second loop made a serial caller alternate
-/// between two threads; every owner job is serialized on one connection
-/// anyway, and provider I/O leaves the loop for a worker.
+/// Receive loops per connection: one per receive slot. A loop runs its
+/// request itself, its owner job and Store reads included, so a request
+/// waiting on a Store read holds its loop and a second loop lets another
+/// request proceed meanwhile. Their owner jobs still take the one Workspace
+/// lock in turn.
 pub const RECEIVE_LOOPS: usize = crate::RECEIVE_SLOTS;
 
 #[derive(Clone, Debug)]
@@ -54,6 +55,10 @@ pub struct SessionConfig {
     /// A kernel that does not offer it fails the handshake with
     /// [`crate::mount::WRITEBACK_ABSENT`]; there is no fallback.
     pub writeback: bool,
+    /// [`crate::mount::Mounting::User`] only: mount with `allow_other`, so
+    /// identities other than the owner's enter under kernel permission
+    /// checks (#1207). A direct mount always has it; this is ignored there.
+    pub allow_other: bool,
 }
 
 /// One mounted connection. Dropping it performs no detach, abort, join or

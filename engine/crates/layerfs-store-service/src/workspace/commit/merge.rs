@@ -6,7 +6,7 @@ use layerfs_content::object::inode_leaf::InodeKind;
 use layerfs_content::{
     compare::{binding_changes, inode_changes, root_changes, DifferenceWork, TreeTable},
     filesystem::FilesystemRootId,
-    merge::{merge_roots, paths_with_markers, LoadedRules, MergeInput, RulesFrom, Side},
+    merge::{merge_roots, paths_with_markers, LoadedRules, MergeInput, RulesFrom, WalkSide},
     ContentError, ContentResult,
 };
 use layerfs_content::{AuthenticatedObjects, ObjectId};
@@ -84,6 +84,17 @@ impl BoundWorkspace {
             .map(|pending| pending.conflicted.clone()))
     }
 
+    /// Whether a pending merge is installed and not yet committed, read
+    /// without copying its paths: `Ok(true)` exactly when
+    /// [`Self::pending_conflicts`] answers `Some`, an empty list included.
+    pub fn has_pending_merge(&self) -> Result<bool, WorkspaceError> {
+        Ok(self
+            .pending
+            .lock()
+            .map_err(|_| WorkspaceError::BindingPoisoned)?
+            .is_some())
+    }
+
     /// Refuses a candidate whose previously conflicted files still hold a
     /// complete marker block.
     pub(super) fn refuse_markers(
@@ -142,7 +153,10 @@ impl BoundWorkspace {
     /// The in-lane step (#355): the head moved from `merged_with` to
     /// `current` after the merge, so only the changes between those two heads
     /// are merged into `result`, in memory and without merge records. More
-    /// than [`LANE_MERGE_PATHS`] changed serials to decide is refused `LaneMerge`.
+    /// than [`LANE_MERGE_PATHS`] changed serials to decide is refused `LaneMerge`;
+    /// a text file both sides changed past the lane's text bound but within
+    /// the merge's is refused `LaneText` (#1265): the next Commit decides it
+    /// before the lane.
     /// `rules` are what the merge before the lane loaded: the step reuses
     /// them when every rule file still carries the same identity at the
     /// head, and loads again otherwise (#341).
@@ -167,20 +181,23 @@ impl BoundWorkspace {
         );
         match &merged {
             Ok((_, report, _)) => self.store.note_lane(report.lane_paths),
-            Err(CommitError::LaneMerge { .. }) => self.store.note_lane(None),
+            Err(CommitError::LaneMerge { .. } | CommitError::LaneText { .. }) => {
+                self.store.note_lane(None)
+            }
             Err(_) => {}
         }
         merged.map(|(root, report, _)| (root, report))
     }
 
     /// One merge of `ours` into `current`'s root against `bound`'s root.
-    /// With `lane`, the paths are named from the head's side and the result
-    /// is built in memory on `ours`; otherwise they are named from ours and
-    /// the result is built on the head with merge records. `shown` is the
-    /// Workspace's candidate, against which written paths are listed.
-    /// `over` replaces `bound`'s root as the base. `reuse_rules` are a
-    /// previous merge's loaded rules, reused after their files' identities
-    /// are re-checked against `current`.
+    /// With `lane`, the merge walks the head's side, names its paths there
+    /// and builds the result in memory on `ours`; otherwise it walks the side
+    /// that changed less ([`WalkSide::Smaller`]), names paths on ours where
+    /// ours holds them and builds the result on the other side with merge
+    /// records. `shown` is the Workspace's candidate, against which written
+    /// paths are listed. `over` replaces `bound`'s root as the base.
+    /// `reuse_rules` are a previous merge's loaded rules, reused after their
+    /// files' identities are re-checked against `current`.
     #[allow(clippy::too_many_arguments)]
     fn merge_stage(
         &self,
@@ -251,10 +268,12 @@ impl BoundWorkspace {
             policy,
             capacities: &capacities,
             hints: Some(&hints),
+            // The lane walks theirs within its bound; before it, the side
+            // that changed less.
             decide_from: if lane.is_some() {
-                Side::Theirs
+                WalkSide::Theirs
             } else {
-                Side::Ours
+                WalkSide::Smaller
             },
             bound: lane,
         };
@@ -303,6 +322,19 @@ impl BoundWorkspace {
             ) => {
                 return Err(CommitError::LaneMerge {
                     paths: actual,
+                    limit,
+                })
+            }
+            (
+                Err(ContentError::BoundedCapacityExceeded {
+                    what: "merge.lane.text",
+                    limit,
+                    actual,
+                }),
+                None,
+            ) => {
+                return Err(CommitError::LaneText {
+                    bytes: actual,
                     limit,
                 })
             }

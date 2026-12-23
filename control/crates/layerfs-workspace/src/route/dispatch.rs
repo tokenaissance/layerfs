@@ -40,23 +40,32 @@ pub fn call(host: Host, call: Call) -> Outcome {
             branch,
             name,
             writeback,
+            allow_other,
             workspaces,
             target,
             force,
+            caller,
         } => workspace::mount(
             &host,
             branch.as_deref(),
             name.as_deref(),
-            (writeback, force, workspaces, target.as_deref()),
+            (
+                (writeback, allow_other),
+                force,
+                workspaces,
+                target.as_deref(),
+            ),
+            caller.as_deref(),
         ),
         Call::Commit {
             force,
             ref expected,
-            ref author,
+            ref caller,
+            detail,
             ..
         } => {
             let force = force.unwrap_or(false);
-            let commit = (force, expected.as_deref(), author.as_deref());
+            let commit = (force, expected.as_deref(), caller.as_deref(), detail);
             workspace::commit(&host, path.as_deref(), commit)
         }
         Call::Unmount { discard, force, .. } => workspace::unmount(
@@ -87,6 +96,7 @@ pub fn call(host: Host, call: Call) -> Outcome {
             exec_id,
             workspace,
             tag,
+            caller,
             ..
         } => crate::exec::run::exec(
             &host,
@@ -100,6 +110,7 @@ pub fn call(host: Host, call: Call) -> Outcome {
                 exec_id: exec_id.as_deref(),
                 workspace: workspace.as_deref(),
                 tag: tag.as_deref(),
+                caller: caller.as_deref(),
             },
         ),
         Call::ExecCancel {

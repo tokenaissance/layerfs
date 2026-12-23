@@ -40,6 +40,14 @@ test("index.d.ts is exactly what the call table generates", () => {
   assert.equal(manifest.exports["."].types, "./src/index.d.ts");
 });
 
+test("CallOptions names caller and no author", () => {
+  const types = readFileSync(here("../../src/index.d.ts"), "utf8");
+  assert.ok(types.includes("  caller?: string;"));
+  assert.ok(!types.includes("  author?: string;"));
+  assert.ok(types.includes("LAYERFS_CALLER"));
+  assert.ok(!types.includes("LAYERFS_AUTHOR"));
+});
+
 test("every family is a named export, as the typings declare it", () => {
   const types = readFileSync(here("../../src/index.d.ts"), "utf8");
   for (const family of families) {
@@ -59,11 +67,12 @@ test("every call, argument and option of the table is in the typings", () => {
     project: "string", name: "string", text: "string", int: "WholeNumber", bool: "boolean",
     size: "Size", content: "Content", json: "Value", image: "string",
   };
-  const FUNCTION = { on_progress: "ProgressHandler", stdout: "OutputHandler", stderr: "OutputHandler" };
+  const FUNCTION = { on_progress: "ProgressHandler" };
   const FILE_OPTION = {
     "file.edit.old_string": "string | readonly string[]",
     "file.edit.new_string": "string | readonly string[]",
     "file.grep.paths": "readonly string[]",
+    "file.glob.patterns": "readonly string[]",
   };
   for (const spec of table) {
     const block = types.split(`export interface ${pascal(spec.family)}Family {\n`)[1].split("\n}\n")[0];
@@ -90,7 +99,10 @@ test("every call, argument and option of the table is in the typings", () => {
     const declared = types.slice(at + declaration.length).split("\n}\n")[0];
     const wanted = spec.options.map((opt) => {
       const key = `${spec.family}.${spec.call}.${opt.name}`;
-      const type = FILE_OPTION[key] ?? (opt.kind === "function" ? FUNCTION[opt.name] : ARGUMENT[opt.kind]);
+      // a text option the shell takes more than once (repeat) is one text
+      // or a list of them, as scripts/node-types.mjs writes it
+      const repeated = opt.kind === "text" && opt.repeat ? "string | readonly string[]" : undefined;
+      const type = FILE_OPTION[key] ?? repeated ?? (opt.kind === "function" ? FUNCTION[opt.name] : ARGUMENT[opt.kind]);
       assert.ok(type, `${spec.family}.${spec.call}: no typings for ${opt.kind} option ${opt.name}`);
       return `  ${opt.name}${opt.required ? "" : "?"}: ${type};`;
     });

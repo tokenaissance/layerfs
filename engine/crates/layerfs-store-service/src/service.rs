@@ -12,7 +12,8 @@
 use crate::store::kernel_guard::{self, Unsupported};
 use crate::store::open::{open_sqlite_for_calls, open_store_observed, OpenedStore};
 use crate::store::{
-    BindRefusal, BindRequest, BindSuccess, BoundWorkspace, CommitFailure, NamedBindRequest, Store,
+    BindRefusal, BindRequest, BindSuccess, BoundWorkspace, CloseError, CommitFailure,
+    NamedBindRequest, Store,
 };
 use crate::{Owner, OwnerClient, OwnerConfig};
 use layerfs_history::{BranchId, WorkspaceId};
@@ -139,8 +140,17 @@ impl StoreService {
     }
 
     /// Serves Store calls over `opened`; the overlay owner starts over
-    /// `template` when the first file-changing call needs it.
+    /// `template` when the first file-changing call needs it. Merges spill
+    /// past their resident bound to the template's folder, this process's
+    /// own (never the Store).
     fn later(opened: OpenedStore, template: &Path) -> Self {
+        if let Some(folder) = template.parent() {
+            opened
+                .store
+                .set_merge_scratch(layerfs_persistence::MergeScratch::local(
+                    folder.to_path_buf(),
+                ));
+        }
         Self::serving(opened, Overlay::Later(template.to_path_buf()), CALLS)
     }
 
@@ -274,20 +284,24 @@ impl StoreService {
         }
     }
 
-    /// One private Workspace on `branch` for one file-changing call.
+    /// One private Workspace on `branch` for one file-changing call. An
+    /// admission refusal keeps its code and names what holds the Branch
+    /// ([`crate::lookup::bind_admission`]); any other failure is `Failed`.
     pub fn bind(
         &self,
         workspace: WorkspaceId,
         branch: BranchId,
         timing: &TimingScope<'_, Active>,
-    ) -> Result<Arc<BoundWorkspace>, String> {
-        let owner = self.admit()?;
+    ) -> Result<Arc<BoundWorkspace>, SdkRefusal> {
+        let owner = self.admit().map_err(crate::lookup::failed)?;
         let bound = crate::telemetry::phase(timing, "store.bind", || {
             self.store
                 .bind_private(owner, BindRequest { workspace, branch })
         });
-        self.bound_or_released(bound)
-            .map_err(|refusal| refusal.to_string())
+        self.bound_or_released(bound).map_err(|refusal| {
+            crate::lookup::bind_admission(&refusal)
+                .unwrap_or_else(|| crate::lookup::failed(refusal))
+        })
     }
 
     /// [`Self::bind`] of Branch `branch` of `project` by name: the bind
@@ -348,13 +362,22 @@ impl StoreService {
             })
     }
 
-    /// Closes a private Workspace and retires its overlay namespace.
+    /// Closes a private Workspace, gives its admission back and retires its
+    /// overlay namespace. Only a Workspace its overlay owner did not close
+    /// stays bound: a failed reader close or intent release leaves it closed,
+    /// and is reported after both.
     pub fn release(&self, workspace: &BoundWorkspace) -> Result<(), String> {
-        workspace.close().map_err(|e| format!("{e:?}"))?;
+        let closed = match workspace.close() {
+            Err(error @ CloseError::Owner(_)) => return Err(format!("{error:?}")),
+            closed => closed.map_err(|error| format!("{error:?}")),
+        };
         self.bound.fetch_sub(1, Ordering::AcqRel);
-        self.owner()?
-            .retire_namespace(workspace.route().namespace())
-            .map_err(|e| e.to_string())
+        let retired = self.owner().and_then(|owner| {
+            owner
+                .retire_namespace(workspace.route().namespace())
+                .map_err(|error| error.to_string())
+        });
+        closed.and(retired)
     }
 
     /// Keeps a private Workspace whose Commit outcome is uncertain, with its

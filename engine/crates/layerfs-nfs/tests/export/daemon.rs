@@ -82,7 +82,7 @@ fn phase(service: &Service, token: WorkspaceToken) -> MountPhase {
 fn commit(service: &Service, token: WorkspaceToken) -> Reply {
     service
         .execute_control(&Request::Commit(CommitControl {
-            author: None,
+            caller: None,
             token,
             force: false,
             message: Some("over nfs".into()),
@@ -401,6 +401,7 @@ fn an_explicit_target_is_adopted_and_kept() {
             writeback: false,
             name: None,
             target: Some(target.display().to_string()),
+            allow_other: false,
         })
     };
     for refused in ["full", "file", "link", "missing"] {
@@ -481,6 +482,7 @@ fn an_explicit_target_is_held_by_one_workspace() {
             writeback: false,
             name: None,
             target: Some(target.display().to_string()),
+            allow_other: false,
         })
     };
     let held = |outcome: Result<_, Failure>, what: &str| match outcome {

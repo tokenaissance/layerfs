@@ -20,7 +20,7 @@ const ARGUMENT = {
   json: "Value",
   image: "string",
 };
-const FUNCTION = { on_progress: "ProgressHandler", stdout: "OutputHandler", stderr: "OutputHandler" };
+const FUNCTION = { on_progress: "ProgressHandler" };
 
 const pascal = (word) => word.replace(/(^|_)([a-z])/g, (_, __, letter) => letter.toUpperCase());
 
@@ -33,8 +33,10 @@ function argument(spec, arg) {
 function option(spec, opt) {
   let type = opt.kind === "function" ? FUNCTION[opt.name] : ARGUMENT[opt.kind];
   if (opt.kind === "text" && opt.repeat) type = "string | readonly string[]";
-  // The call table exposes paths as JSON; file.grep accepts only strings in that list.
-  if (spec.family === "file" && spec.call === "grep" && opt.name === "paths" && opt.kind === "json") {
+  // The call table exposes these lists as JSON; file.grep's paths and
+  // file.glob's patterns accept only strings.
+  const strings = { grep: "paths", glob: "patterns" };
+  if (spec.family === "file" && strings[spec.call] === opt.name && opt.kind === "json") {
     type = "readonly string[]";
   }
   if (!type) throw new Error(`${spec.family}.${spec.call}: no type for option "${opt.name}" of kind "${opt.kind}"`);
@@ -69,8 +71,6 @@ export type Size = WholeNumber | string;
 export type Content = string | Uint8Array;
 /** Receives each progress update of the call (\`{ phase, done, total, alive_ms? }\`). */
 export type ProgressHandler = (progress: Value) => void;
-/** Receives command output as it is passed on: a string when the bytes are UTF-8, else a Buffer. */
-export type OutputHandler = (bytes: string | Buffer) => void;
 
 /** The fourteen public refusal codes. */
 export type ErrorCode = "NotFound" | "Exists" | "InUse" | "Busy" | "Unresolved" | "Conflict" | "Dirty" | "Capacity" | "InvalidInput" | "Unsupported" | "Unavailable" | "Stopped" | "Failed" | "Unknown";
@@ -116,12 +116,17 @@ export interface Scope {
 /** What every call's options may carry: \`detail\` for the long form of its
  * answer (every key, nulls included), \`with\` for the sections its table
  * entry lists, \`log_tag\`, an opaque tag (at most 128 bytes) for the
- * call's line in the home's call log, and \`signal\`, a standard \`AbortSignal\`
- * to stop this call. */
+ * call's line in the home's call log, \`caller\`, who makes the call (#1104),
+ * and \`signal\`, a standard \`AbortSignal\` to stop this call. */
 export interface CallOptions {
   detail?: boolean;
   with?: readonly string[];
   log_tag?: string;
+  /** Who makes the call, 1 to 255 bytes with no control character; every
+   * Commit the call makes records it. Required: when left out, the
+   * process's \`LAYERFS_CALLER\` is used, and a call with neither is refused
+   * \`InvalidInput\`. */
+  caller?: string;
   /** Requests cancellation or cooperative stop for the call. */
   signal?: AbortSignal;
 }
@@ -167,6 +172,8 @@ export interface CallSpec {
     progress: boolean;
     phases?: readonly CallPhase[];
     quiet: boolean;
+    /** Whether the call is of the write class (made to change state); false for the read class. */
+    writes: boolean;
     profile: "agent" | "full";
   };
 }

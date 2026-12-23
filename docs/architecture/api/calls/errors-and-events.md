@@ -75,9 +75,9 @@ worker frame keeps them, and `refusal::value` lifts them out.
 | `Conflict`, `HeadMoved` | a merge or Commit conflict, or the Branch head moved; for `backup.restore`, the Store changed since its last transfer; for a dead `op`'s settle (Store, project, machine, Sandbox), the record changed between the settle's one decision and its one write (nothing written, the `op` kept for the next call); for `project.hide_path`, a head moved, or a Branch appeared at an unchecked node, between the call's check of the path and its marker's write (nothing written) | [`daemon/refusal.rs`](../../../../control/crates/layerfs-sandbox/src/route/daemon/refusal.rs), [`src/lookup.rs`](../../../../engine/crates/layerfs-store-service/src/lookup.rs), [`gc/admission/removal.rs`](../../../../engine/crates/layerfs-persistence/src/gc/admission/removal.rs) |
 | `Dirty`, `MountsActive` | unmount with uncommitted changes; `project.delete` while a Workspace of the project is mounted (`sandbox.remove` without `--force` while one is mounted is `InUse` itself) | [`daemon/refusal.rs`](../../../../control/crates/layerfs-sandbox/src/route/daemon/refusal.rs), [`delete/run.rs`](../../../../control/crates/layerfs-store/src/data/project/delete/run.rs), [`remove.rs`](../../../../control/crates/layerfs-sandbox/src/lifecycle/remove.rs) |
 | `Capacity` | no room: a full Sandbox (16 Workspaces), a full disk (`detail {needed, free}`), a bounded engine limit; the Store's own refusal of that name when the OS refused to start a watcher or copy thread (an audit, a structural check, a snapshot, the SQLite compaction's stop watcher `layerfs-compact-stop-watch` in [`compact/build.rs`](../../../../engine/crates/layerfs-persistence/src/backend/sqlite/compact/build.rs)), which the call that meets it raises under its own code | [`serve.rs`](../../../../control/crates/layerfs-sandbox/src/lifecycle/serve.rs), [`backend/sqlite/move_phases.rs`](../../../../control/crates/layerfs-store/src/backend/sqlite/move_phases.rs), [`postgresql/diagnostic/run.rs`](../../../../engine/crates/layerfs-persistence/src/backend/postgresql/diagnostic/run.rs), [`sqlite/diagnostic/run.rs`](../../../../engine/crates/layerfs-persistence/src/backend/sqlite/diagnostic/run.rs), [`sqlite/diagnostic/structure.rs`](../../../../engine/crates/layerfs-persistence/src/backend/sqlite/diagnostic/structure.rs), [`sqlite/lifecycle/snapshot.rs`](../../../../engine/crates/layerfs-persistence/src/backend/sqlite/lifecycle/snapshot.rs) |
-| `TooLarge` | a worker frame or daemon control record would be too large; nothing was sent | [`guest/frame.rs`](../../../../control/crates/layerfs-machine/src/route/guest/frame.rs), [`daemon/call.rs`](../../../../control/crates/layerfs-sandbox/src/route/daemon/call.rs) |
+| `TooLarge` | a worker frame or daemon control record would be too large; nothing was sent. Also the daemon's `workspace.changes` refusal when one overlay row's entries do not fit an answer record: the request was read and changed nothing | [`guest/frame.rs`](../../../../control/crates/layerfs-machine/src/route/guest/frame.rs), [`daemon/call.rs`](../../../../control/crates/layerfs-sandbox/src/route/daemon/call.rs), [`list_changed.rs`](../../../../engine/crates/layerfs-daemon/src/operator/list_changed.rs) |
 | `Unsupported` | not possible on this host, not built (`detail.missing` names tools), or new work on a removed platform | [`bundle.rs`](../../../../control/crates/layerfs-machine/src/setup/bundle.rs), [`guard/platform_policy.rs`](../../../../api/crates/layerfs-api/src/dispatch/guard/platform_policy.rs) |
-| `OldStore` | the Store is of an older schema version this release neither reads nor migrates (#776): a SQLite Store of schema version 2, a PostgreSQL Store of schema version 2 or 3. Its message is the version refusal itself ("SQLite Store schema version 2 (…): not supported by this release and not migrated; create a new Store"); its `fix` is `layerfs store upgrade <store>` when this build has a step from its version (SQLite 2, PostgreSQL 3; #804), else `layerfs store remove <store>` (sqlite) or `layerfs store disconnect <store>` (PostgreSQL, which keeps the data). Folded into `Unsupported`: this build cannot open it, and nothing was opened or changed. A project of such a Store is `blocked` by it with the reason `outdated`; `sandbox.remove` of a Sandbox whose Store it is answers it with the fix `layerfs sandbox remove <sandbox> --force`, except on a machine with a worker, whose close goes on without the Store (each mount intent it cannot end there is named in its `left`); `workspace.unmount` goes on without it everywhere (it asks only the Workspace's daemon, and one whose daemon is gone is forgotten from its records) | [`service.rs`](../../../../engine/crates/layerfs-store-service/src/service.rs) `OpenRefusal::Outdated`, [`service.rs`](../../../../control/crates/layerfs-store/src/admin/open/service.rs), [`state.rs`](../../../../control/crates/layerfs-store/src/admin/status/state.rs) `OLD_STORE`, `outdated_fix` |
+| `OldStore` | the Store is of an older schema version this release neither reads nor migrates (#776): a SQLite Store of schema version 2 to 4, a PostgreSQL Store of schema version 2 to 5. Its message is the version refusal itself ("SQLite Store schema version 2 (…): not supported by this release and not migrated; create a new Store"); its `fix` is `layerfs store upgrade <store>` when this build has a step from its version (SQLite 2 to 4, PostgreSQL 3 to 5; #804), else `layerfs store remove <store>` (sqlite) or `layerfs store disconnect <store>` (PostgreSQL, which keeps the data). Folded into `Unsupported`: this build cannot open it, and nothing was opened or changed. A project of such a Store is `blocked` by it with the reason `outdated`; `sandbox.remove` of a Sandbox whose Store it is answers it with the fix `layerfs sandbox remove <sandbox> --force`, except on a machine with a worker, whose close goes on without the Store (each mount intent it cannot end there is named in its `left`); `workspace.unmount` goes on without it everywhere (it asks only the Workspace's daemon, and one whose daemon is gone is forgotten from its records) | [`service.rs`](../../../../engine/crates/layerfs-store-service/src/service.rs) `OpenRefusal::Outdated`, [`service.rs`](../../../../control/crates/layerfs-store/src/admin/open/service.rs), [`state.rs`](../../../../control/crates/layerfs-store/src/admin/status/state.rs) `OLD_STORE`, `outdated_fix` |
 | `Unavailable`, `Denied` | a server, bucket, worker or host cannot be reached, or refused the login or secret; the Node binding with no thread for the call (refused before anything ran, no call-log line); the OS refused a thread before the step it guards ran (a daemon connection's fence, a capacity read's bound, an exec's report, a Docker reader, a verify's cancel watcher, a worker compaction's or Store upgrade's cancel sender `layerfs-worker-cancel` or watcher `layerfs-worker-cancel-watch`, both admitted before the compaction or upgrade request is sent (none is), a Store open's reaper, a backup's transfer [`create` holds its lease, checks the bucket, and stages or fetches the snapshot first], or a progress-phase thread [`layerfs-phase` in `store.compact`, `store.upgrade`, `project.init` `install`, `backup.create` `snapshot`, `store.move` worker steps or local `install`/`retire`, and `export`/`unpack` in `machine.load_image` or `sandbox.create --image`]): nothing of that guarded step was sent or run | [`executor.rs`](../../../../control/crates/layerfs-store/src/admin/route/executor.rs), [`serve.rs`](../../../../api/crates/layerfs-api/src/worker/serve.rs), [`call.rs`](../../../../api/crates/layerfs-node/src/call.rs), [`channel/fence.rs`](../../../../control/crates/layerfs-sandbox/src/route/daemon/channel/fence.rs), [`capacity.rs`](../../../../control/crates/layerfs-sandbox/src/status/capacity.rs), [`send.rs`](../../../../control/crates/layerfs-sandbox/src/route/machine/send.rs), [`docker.rs`](../../../../control/crates/layerfs-sandbox/src/image/copy/docker.rs), [`connection.rs`](../../../../api/crates/layerfs-api/src/worker/connection.rs), [`open/close.rs`](../../../../control/crates/layerfs-store/src/admin/open/close.rs), [`jobs/create.rs`](../../../../control/crates/layerfs-store/src/backup/jobs/create.rs), [`jobs/progress.rs`](../../../../control/crates/layerfs-store/src/backup/jobs/progress.rs), [`upgrade.rs`](../../../../control/crates/layerfs-store/src/admin/maintenance/upgrade.rs), [`events.rs`](../../../../control/crates/layerfs-home/src/reply/events.rs) |
 | `StaleSandbox`, `NoStore`, `Unauthorized`, `UnknownMethod` | a saved daemon not ready; a Store file missing where it should be; a Sandbox record not owned by this user or not private; an operation no one serves | [`channel/pool.rs`](../../../../control/crates/layerfs-sandbox/src/route/daemon/channel/pool.rs), [`service.rs`](../../../../control/crates/layerfs-store/src/admin/open/service.rs), [`discovery.rs`](../../../../control/crates/layerfs-sandbox/src/record/discovery.rs) |
 | `Failed` | tried and did not happen, or no code of its own (`outcome::failed`); whatever exists is kept. A Store upgrade's cancel watcher thread the OS refused to start answers `Failed` in this process, naming it (SQLite changes nothing; PostgreSQL sends no conversion after its check query), and so does the SQLite engine's own watcher inside a worker (the engine maps it to `Failed`, nothing changed; layerfs-project#213) | [`outcome.rs`](../../../../control/crates/layerfs-home/src/reply/outcome.rs) |
@@ -88,6 +88,18 @@ A daemon refusal of a Workspace call carries the daemon's `ControlCode` as
 its code (`Busy`, `HeadMoved`, `Missing`, `Capacity`, `Invalid`, `Failed`,
 `Unknown`) with `detail.phase`
 ([`daemon/refusal.rs`](../../../../control/crates/layerfs-sandbox/src/route/daemon/refusal.rs) `refusal`).
+
+A merge past the 8 MiB resident bound of its records spills them to a
+private local file ([Merge records](../../engine/store/README.md#merge-records)).
+A refusal of that spill (`branch.merge`, `branch.publish`, and a `file`
+call whose Commit merges onto a moved head) carries its class as its code:
+`Capacity` for a full disk; `Failed` for a write past a quota or file size
+limit; `Unavailable` for a spill folder removed or unwritable after
+assembly, or a Store opened without one; `Unsupported` for a folder missing
+or not on a local disk at assembly. Its message names the folder in words,
+never Rust Debug text
+([`src/lookup.rs`](../../../../engine/crates/layerfs-store-service/src/lookup.rs)
+`merge_failure`, `spill_refusal`).
 
 ### Refusal order
 
@@ -141,6 +153,18 @@ The CLI refuses a wrong command line itself, with exit 2, before any call
 | `Busy` | known: nothing was attempted, including a `Busy` Store open (the open changed nothing) | [`intent.rs`](../../../../control/crates/layerfs-home/src/record/intent.rs), [`channel/pool.rs`](../../../../control/crates/layerfs-sandbox/src/route/daemon/channel/pool.rs), [`service.rs`](../../../../control/crates/layerfs-store/src/admin/open/service.rs) |
 | `Unavailable`, `Denied`, `TooLarge` from a worker | known: the request was not sent | [`guest/client.rs`](../../../../control/crates/layerfs-machine/src/route/guest/client.rs) (`Unreached`) |
 
+A file call that committed, a merge, `branch.publish`, `branch.remove` and
+`project.init` answer the change they published. A definite refusal of what
+they still clean up afterwards, their own `gc_intent` row and a file call's
+private Workspace, never replaces that answer (#1415). A merge,
+`branch.publish`, `branch.remove` or `project.init` whose release has an
+unknown outcome is `Unknown`, naming its operation
+([`gc_admission.rs`](../../../../engine/crates/layerfs-store-service/src/history/gc_admission.rs)
+`release_landed`). On SQLite a row refused `Busy` is deleted by the next write
+of the same Store handle. Any other refused row stays, marked uncertain if the
+mark is accepted, and refuses the removals it covers. `project.delete` still answers the refusal of its
+release after the project is deleted.
+
 Intents are written by
 [`sqlite/family.rs`](../../../../control/crates/layerfs-store/src/backend/sqlite/family.rs),
 [`sqlite/remove.rs`](../../../../control/crates/layerfs-store/src/backend/sqlite/remove.rs),
@@ -179,7 +203,7 @@ over [`Events`](../../../../control/crates/layerfs-home/src/reply/events.rs):
 `progress(v)` sends `{ progress: v }`, `phase(phase, done, total, extra)`
 sends the call surface's event `{ progress: { phase, done, total, … } }`
 (`done` and `total` null where the phase has no count), `event(e)` passes a
-worker's event as it came, `output(stream, bytes)` sends `{ stream, bytes }`. Events are sent on
+worker's event as it came. Events are sent on
 the call's own thread, before it returns.
 
 Twenty calls declare the shared `PROGRESS` option (`on_progress`; CLI
@@ -187,8 +211,7 @@ Twenty calls declare the shared `PROGRESS` option (`on_progress`; CLI
 `progress: true` and list their ordered `phases: [{ name, commit, bytes }]`
 under `form` (`commit` marks the atomic commit point; `bytes` marks phases
 whose `done` and `total` count bytes).
-`workspace.exec` alone also declares the `stdout` and `stderr` functions. A
-function never crosses into the library:
+A function never crosses into the library:
 [`guard/arguments.rs`](../../../../api/crates/layerfs-api/src/dispatch/guard/arguments.rs)
 refuses one as a value.
 
@@ -244,8 +267,7 @@ family page lists its calls' phases; the doctors' report is in
 | CLI | with `--progress`: a status line on a terminal stderr (`phase: send  120 MiB/512 MiB  23%  (40 MiB/s, ~10s left)`: a byte phase with a known `total` above 0 adds the share done, `floor(100 × done / total)` capped at 100, and once the rate is measured over at least 1 s of the current phase (the rate restarts at each phase change, `output::PhaseClock`) the time left as `~Ns`, `~Nm` or `~NhMm`; a counted phase or an unknown total shows `done/total` alone, [`output.rs`](../../../../api/crates/layerfs-cli/src/output.rs) `progress_line`), else (or with `LAYERFS_PROGRESS_JSON` set) the event itself as one JSON line on stderr (`{"phase","done","total",…}`, without the `progress` wrapper); written before the result | a write that fails is ignored; the exit code is the outcome's | [`run.rs`](../../../../api/crates/layerfs-cli/src/run.rs) |
 
 Without a function (SDK) or `--progress` (CLI), progress events are dropped.
-An event with neither a `progress` nor a `stream` key reaches no function in
-any front end. Rate: `project.export` coalesces to at most one `export`
+An event without a `progress` key reaches no function in any front end. Rate: `project.export` coalesces to at most one `export`
 event per 200 ms (`PROGRESS_INTERVAL`); backups send at most one byte update
 per 250 ms ([`bucket/progress.rs`](../../../../control/crates/layerfs-store/src/backup/bucket/progress.rs)
 `INTERVAL`); the other calls send every event, bounded by structure (phases,
@@ -267,7 +289,11 @@ again.
 ## workspace.exec output
 
 Output is answered after the root command ends (with open descendant streams
-drained for at most 200 ms); it is never live.
+drained for at most 200 ms), in the answer only: `workspace.exec` sends no
+output events, and nothing but the answer crosses from the side that ran the
+command (#1274). A caller that wants other work done meanwhile awaits the call
+later; a caller that wants more of a long stream reads its file with
+`sandbox files`, by offset and length.
 
 ```text
  command --> stdout, stderr  (output.rs, each kept in memory up to 1 MiB)
@@ -278,12 +304,7 @@ drained for at most 200 ms); it is never live.
                                            <exec id>.stdout | .stderr;
                                            answered: its last 1 MiB and
                                            stdout_file | stderr_file
-                  |                                 |
-                  |                        drain: the whole file as 1 MiB
-                  |                        pages, stdout then stderr
-                  v                                 v
-          one { stream, bytes } event per non-empty inline stream, after
-          the pages: stdout / stderr functions, or --stream; else dropped
+                                           (sandbox files reads it)
 ```
 
 | Rule | Source |
@@ -291,17 +312,16 @@ drained for at most 200 ms); it is never live.
 | Each stream is kept in memory up to 1 MiB (`INLINE`); a stream that fits is answered whole | [`output.rs`](../../../../control/crates/layerfs-sandbox/src/exec/output.rs) |
 | A longer stream is written to a file beside the Sandbox's daemon log, `<run folder>/exec/<workspace id>/<exec id>.stdout` (or `.stderr`); the answer carries its last 1 MiB in `stdout`/`stderr` and the file in `stdout_file`/`stderr_file`. `sandbox files` reads the file and the Workspace's unmount deletes it | [`output.rs`](../../../../control/crates/layerfs-sandbox/src/exec/output.rs), [`exec/call.rs`](../../../../control/crates/layerfs-workspace/src/exec/call.rs) `answer` |
 | `stdout_bytes` and `stderr_bytes` (long form) give each stream's full size | [`output.rs`](../../../../control/crates/layerfs-sandbox/src/exec/output.rs) `fields` |
-| A spilled stream is also sent to the caller whole, as `{ stream, bytes }` events of at most 1 MiB, stdout then stderr, before the call answers | [`send.rs`](../../../../control/crates/layerfs-sandbox/src/route/machine/send.rs) `drain` |
-| A non-empty inline stream is sent as one event after the answer is built; an empty one sends none. There is no chronological interleaving | [`exec/call.rs`](../../../../control/crates/layerfs-workspace/src/exec/call.rs) |
-| Without a function or `--stream`, events are dropped; a spilled stream's file stays until the unmount | [`send.rs`](../../../../control/crates/layerfs-sandbox/src/route/machine/send.rs) |
+| No output event is sent: not while the command runs, not after it. A spilled stream's file stays until the unmount | [`output.rs`](../../../../control/crates/layerfs-sandbox/src/exec/output.rs), [`exec/call.rs`](../../../../control/crates/layerfs-workspace/src/exec/call.rs) |
 | No total is capped (a spilled stream is bounded by free space); the Sandbox backend reads the command's output only as fast as this side takes it; there is no timeout while the root runs. After the root exits, stdout and stderr are drained for at most 200 ms (`POST_EXIT_DRAIN`): if a descendant still holds either stream open at that limit, the pipes are closed, `output_held: true` is answered, and later output is not returned | [`streams.rs`](../../../../control/crates/layerfs-sandbox/src/spawn/streams.rs), [`output.rs`](../../../../control/crates/layerfs-sandbox/src/exec/output.rs) |
-| An event's `bytes` is text when valid UTF-8, else `{ base64 }` (Node `Buffer`); pages cut at byte counts, so one stream may mix both | [`value.rs`](../../../../control/crates/layerfs-home/src/json/value.rs) |
-| A spill or drain failure makes the call `Failed` after the command ran, with no exit code in the error | [`output.rs`](../../../../control/crates/layerfs-sandbox/src/exec/output.rs), [`send.rs`](../../../../control/crates/layerfs-sandbox/src/route/machine/send.rs) |
+| A stream is text when valid UTF-8, else bytes (`{ base64 }`, Node `Buffer`); a spilled stream's tail starts after any UTF-8 character it would cut | [`output.rs`](../../../../control/crates/layerfs-sandbox/src/exec/output.rs) |
+| A spill failure makes the call `Failed` after the command ran, with no exit code in the error | [`output.rs`](../../../../control/crates/layerfs-sandbox/src/exec/output.rs) |
 
 `layerfs workspace exec` exits with the command's own code (0 when it has
-none, 1 for a code outside 0 to 255) and prints the result JSON; with
-`--stream` it writes the output to this process's stdout and stderr instead
-and prints no result. A refusal
+none, 1 for a code outside 0 to 255); its text form writes the command's
+stdout and stderr to this process's own, then on stderr what else the answer
+says (a spilled stream's file), and `--json` prints the result JSON. There is
+no `--stream` (#1274). A refusal
 exits 125, a usage error 2 ([`parse.rs`](../../../../api/crates/layerfs-cli/src/parse.rs),
 [`run.rs`](../../../../api/crates/layerfs-cli/src/run.rs)). A lost reply is
 `Unknown` with `exec` beside it and `fix: layerfs workspace cancel

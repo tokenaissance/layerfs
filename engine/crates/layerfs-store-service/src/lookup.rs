@@ -13,6 +13,7 @@ use layerfs_history::{
     LayerStackRecord, NodeId, UnknownOutcomeState,
 };
 use layerfs_protocol::sdk::{SdkRefusal, SdkValue};
+use layerfs_storage::port::PersistenceError;
 use std::sync::Arc;
 
 pub use layerfs_protocol::sdk::{commit_value, hex, layer_value, node_text, short, unhex};
@@ -224,6 +225,58 @@ fn removed_detail(state: &RemovedState) -> SdkValue {
     )])
 }
 
+/// A private Workspace bind's admission refusal as the call's answer, or
+/// `None` for any other bind failure. The bind is refused before its
+/// Workspace opens, so nothing was changed. A live operation (`Busy`) names
+/// what holds the Branch and says a retry is safe once it ends; an owner
+/// that is gone or uncertain (`Unresolved`) says a retry meets it again until
+/// it is settled. The detail is the history refusal's own.
+pub fn bind_admission(refusal: &crate::store::BindRefusal) -> Option<SdkRefusal> {
+    use crate::store::BindError;
+    let mut error = &refusal.error;
+    while let BindError::Cleanup { original, .. } = error {
+        error = original;
+    }
+    let BindError::History(error) = error else {
+        return None;
+    };
+    let target = match &refusal.snapshot {
+        Some(snapshot) => format!("Branch {}", snapshot.branch.name.as_str()),
+        None => "the Branch".to_owned(),
+    };
+    let held = |state: &layerfs_history::OpConflict| {
+        let mut held = format!("{} at {}", state.kind.as_str(), state.entity);
+        let mut facts = Vec::new();
+        if let Some(phase) = &state.phase {
+            facts.push(format!("phase {phase}"));
+        }
+        if !state.op.is_empty() {
+            facts.push(format!("op {}", state.op));
+        }
+        if !facts.is_empty() {
+            held.push_str(&format!(" ({})", facts.join(", ")));
+        }
+        held
+    };
+    let message = match error.cause() {
+        HistoryError::BusyOp(state) => format!(
+            "{target} is busy: a live {} holds it. Nothing was changed; retrying the call is safe once that operation ends",
+            held(state)
+        ),
+        HistoryError::Busy => format!(
+            "{target} is busy: another operation holds the Store's admission. Nothing was changed; retrying the call is safe"
+        ),
+        HistoryError::Unresolved(state) => format!(
+            "{target} is held by an earlier {} whose owner is gone or uncertain. Nothing was changed; a retry meets it again until it is settled (`layerfs store repair-mount-holders`)",
+            held(state)
+        ),
+        _ => return None,
+    };
+    let mut answer = history(error.clone());
+    answer.message = message;
+    Some(answer)
+}
+
 /// A content failure as a refusal.
 pub fn content(error: ContentError) -> SdkRefusal {
     let code = match error {
@@ -248,6 +301,39 @@ pub fn published(error: Arc<PortError>) -> SdkRefusal {
 /// Any other failure as a refusal with its own description.
 pub fn failed(error: impl std::fmt::Display) -> SdkRefusal {
     refuse("Failed", error.to_string(), SdkValue::Null)
+}
+
+/// A merge's record failure (`Store::merge_records`) as a refusal. A spill
+/// refusal has its class as the code (`Capacity`, `Unavailable`,
+/// `Unsupported` or `Failed`, the status's prefix in `merge_records.rs` and
+/// `merge_spill.rs`) and the rest, which names the folder, as the message;
+/// any other is `Failed` with the error's text.
+pub fn merge_failure(error: PersistenceError) -> SdkRefusal {
+    match spill_words(&error) {
+        Some((code, words)) => refuse(code, words, SdkValue::Null),
+        None => failed(error),
+    }
+}
+
+/// A Commit's storage failure as [`merge_failure`]'s refusal, when it is a
+/// merge spill refusal.
+pub fn spill_refusal(error: &layerfs_storage::StorageError) -> Option<SdkRefusal> {
+    let layerfs_storage::StorageError::Io(io) = error else {
+        return None;
+    };
+    let (code, words) = spill_words(io.get_ref()?.downcast_ref::<PersistenceError>()?)?;
+    Some(refuse(code, words, SdkValue::Null))
+}
+
+/// A merge spill refusal's class and the words after it, which name the
+/// folder; `None` for any other failure.
+fn spill_words(error: &PersistenceError) -> Option<(&'static str, &str)> {
+    let PersistenceError::Refused { status } = error else {
+        return None;
+    };
+    ["Capacity", "Unavailable", "Unsupported", "Failed"]
+        .into_iter()
+        .find_map(|code| Some((code, status.strip_prefix(code)?.strip_prefix(": ")?)))
 }
 
 /// A Commit or Layer named by its identity text.

@@ -298,11 +298,14 @@ pub fn reach(
     };
     let create = started_store.is_some();
     let outcome = host_op(home, events, record, asked, local, &mut unreached);
-    // the mount intents a close's side could not end for want of a
-    // PostgreSQL Store URL it can dial are ended here, where PostgreSQL
-    // Store calls run, with this process's own URL
+    // the mount intents a close or unmount's side could not end for want
+    // of a PostgreSQL Store URL are ended here, where PostgreSQL Store calls
+    // run, with this process's own URL
     let outcome = match (op, outcome) {
         (Op::SandboxClose, Ok(answer)) => Ok(crate::lifecycle::mount_intents::end_handed(
+            home, record, answer,
+        )),
+        (Op::Unmount, Ok(answer)) => Ok(crate::lifecycle::mount_intents::end_reclaimed_handed(
             home, record, answer,
         )),
         (_, outcome) => outcome,
@@ -505,9 +508,6 @@ fn host_op(
                 None => (String::new(), String::new()),
             };
             let (store, project) = named(&target);
-            let others = (others.into_iter())
-                .filter_map(|(store, _, postgresql)| Some((store, postgresql?)))
-                .collect();
             // `sandbox.get`'s reads ask only the Sandbox's daemon
             // (layerfs-project#181): no run root is made, no Store lease
             // taken and no Store opened, so a polled get never holds the
@@ -582,7 +582,7 @@ fn host_op(
                 Op::SandboxClose => events.run_alive("stop", || local(host, call))??,
                 _ => local(host, call)?,
             };
-            let out = drain(out, &mut |event| events.event(event));
+            let out: Outcome = Ok(out);
             closed(op, opened.as_deref(), &out);
             if let (Op::SandboxCreate, Ok(out)) = (op, &out) {
                 touched(&Side::Home(&home), &choice, out);
@@ -720,7 +720,9 @@ pub fn in_worker(
     let record = named.then(|| on_host(store_record));
     let kind = record.as_ref().map(StoreRecord::kind).transpose()?;
     let selections = (others.iter())
-        .filter_map(|(store, _, postgresql)| Some((store.clone(), postgresql.clone()?)))
+        .map(|(store, record, postgresql)| {
+            (store.clone(), on_host(record.clone()), postgresql.clone())
+        })
         .collect::<Vec<_>>();
     // `sandbox.get`'s reads ask only the Sandbox's daemon
     // (layerfs-project#181): this side writes neither record, makes no run
@@ -853,7 +855,6 @@ pub fn in_worker(
         } => reporting(host, call, runner, events),
         _ => runner(host, call),
     };
-    let out = drain(out?, events);
     closed(op, opened.as_deref(), &out);
     let out = out?;
     if op == Op::SandboxCreate {
@@ -950,48 +951,4 @@ fn closed(op: Op, opened: Option<&Path>, out: &Outcome) {
     if let (Some(path), Op::SandboxClose, true) = (opened, op, out.is_ok()) {
         let _ = layerfs_store::admin::open::checkpoint::released(path);
     }
-}
-
-/// An exec result whose output the host spooled (a stream over 1 MiB):
-/// each spooled stream goes to the caller as output events (`{ stream,
-/// bytes }`), one page at a time and in order, then the spool is closed.
-/// The reply keeps the stream null with its byte count and says
-/// `streamed`; the CLI's `--stream` and the front ends' sinks receive it.
-/// Any other result passes through.
-fn drain(out: SdkValue, emit: &mut dyn FnMut(SdkValue)) -> Outcome {
-    let Some(id) = out.get_text("output").map(str::to_owned) else {
-        return Ok(out);
-    };
-    let mut buffer = vec![0u8; crate::exec::output::INLINE];
-    let sent = (|| {
-        for (stream, size) in [("stdout", "stdoutBytes"), ("stderr", "stderrBytes")] {
-            if !matches!(out.get(stream), Some(SdkValue::Null)) || out.get_int(size) == Some(0) {
-                continue;
-            }
-            let mut offset = 0u64;
-            loop {
-                let (length, end) = crate::exec::output::page(&id, stream, offset, &mut buffer)?;
-                if length > 0 {
-                    emit(SdkValue::map([
-                        ("stream", SdkValue::text(stream)),
-                        ("bytes", SdkValue::Bytes(buffer[..length].to_vec())),
-                    ]));
-                }
-                offset += length as u64;
-                if end || length == 0 {
-                    break;
-                }
-            }
-        }
-        Ok::<(), SdkRefusal>(())
-    })();
-    crate::exec::output::release(&id)?;
-    sent?;
-    let out = match out {
-        SdkValue::Map(fields) => {
-            SdkValue::Map(fields.into_iter().filter(|(n, _)| n != "output").collect())
-        }
-        other => other,
-    };
-    Ok(disk::with_field(out, "streamed", SdkValue::Bool(true)))
 }

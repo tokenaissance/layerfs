@@ -255,6 +255,7 @@ impl PostgresHandles {
                 storage: Arc::new(PostgresStorage {
                     session: session.clone(),
                     binding,
+                    _lease: None,
                 }),
                 acquisition: PostgresAcquisition::new(session.clone(), tables),
                 history: HistoryProvider {
@@ -265,6 +266,7 @@ impl PostgresHandles {
                     cursor_key,
                     digest_floor,
                     trace_salt,
+                    orphans: Default::default(),
                     mark_budget: std::sync::atomic::AtomicU64::new(
                         crate::history::spill::BUDGET_BYTES,
                     ),

@@ -60,8 +60,9 @@ the package. A runnable flow is
 ## Builds
 
 Run `npm --prefix api run build:native` on the macOS/Linux host that loads the
-addon. It uses Cargo +1.85.1, `--offline --locked --release`, and the repository
-ARM64 inputs. `-- --debug` selects dev. The artifact is atomically renamed into
+addon. It uses Cargo +1.85.1, `--locked --release`, and the repository
+ARM64 inputs. Dependencies download on a cold Cargo cache; set
+`CARGO_NET_OFFLINE=true` to build without the network once the cache holds them. `-- --debug` selects dev. The artifact is atomically renamed into
 place at `node/layerfs.node`, beside the package's `src`. `CARGO_TARGET_DIR` must
 stay inside this worktree; `LAYERFS_NATIVE_OUTPUT` can select a separate platform
 artifact. The package loads that file, or the one `LAYERFS_NATIVE` names, and
@@ -72,14 +73,14 @@ error that says how to build it. `npm --prefix api run gen:types` regenerates
 ### Package and install
 
 Each artifact is for the OS, CPU and C library it was built on (a Linux build
-needs at least the glibc of its build host). Install the files you build, here
-into `$OUT`; publishing is in
-[front ends: packaging and release](../docs/architecture/api/front-ends/README.md#packaging-and-release):
+needs at least the glibc of its build host). Set `$OUT` to the absolute path
+of an existing directory for the tarball. For publishing, see
+[front ends: packaging and release](../docs/architecture/api/front-ends/README.md#packaging-and-release).
 
 ```bash
 npm --prefix api run build:native                           # node/layerfs.node
-(cd api/node && npm pack --pack-destination "$OUT")         # layerfs-node-2.0.0-rc.1.tgz
-npm install "$OUT/layerfs-node-2.0.0-rc.1.tgz"                   # in an empty project
+(cd api/node && npm pack --pack-destination "$OUT")         # layerfs-node-2.0.0.tgz
+npm install "$OUT/layerfs-node-2.0.0.tgz"                   # in an empty project
 
 cargo +1.85.1 build --release --locked -p layerfs-cli       # target/release/layerfs, one file
 ```

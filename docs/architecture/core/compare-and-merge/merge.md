@@ -25,9 +25,51 @@ from)`) and reads each changed serial's value on the `into` side.
 `MergeInput::decide_from` picks `from`; the other side is `into`, the tree
 the result is built on.
 
+**Which side is walked.** The work follows `from`'s changes, so the merge
+should walk the side that changed less. `WalkSide::Smaller` chooses it
+before the walk: a probe (`LeafProbe` in
+[`pages.rs`](../../../../core/crates/layerfs-content/src/compare/pages.rs))
+compares each side's inode table with the base's, reading branch pages only,
+and counts the leaf pages they do not share. The two probes take turns of
+256 steps; the first to end is the smaller side, and a tie goes to ours.
+`MergeOutcome::walked` names the side walked. A bounded merge (the lane)
+cannot ask for `Smaller`: `InvalidRecord`.
+
+The result does not depend on the side walked, but for root ids and serial
+numbers (owner, 2026-12-17): tree pages follow the update path, and fresh
+serials follow the walk. Three rules keep the rest equal:
+
+| Rule | What it fixes |
+| --- | --- |
+| Naming | A decision is named on ours' tree where ours holds the serial, else on theirs'. Paths, `.lww` matches and conflicts are the same either way. The lane names on the side it walks (theirs): its ours is a Workspace's tree, which recorded bindings do not name. |
+| Metadata | Two metadata forms of one value merge in ours/theirs order, not `from`/`into` order. |
+| Order | Conflicts at one path are sorted by kind with the metadata conflicts (`mode`, then `attribute`) last, then hunks: today's order, the content decision then the metadata merge. |
+
+Some cases only a walk of ours decides as today. A walk of theirs (outside
+the lane) stops at the first one and the merge walks ours instead. The
+decision there and every name after it write nothing; files both sides
+changed that were decided before it may already be in the Save, as the same
+content-addressed objects the walk of ours writes again:
+
+| Trigger | Where |
+| --- | --- |
+| One side deleted a serial the other changed | `decide_change` |
+| Theirs bound a base serial that ours deleted, or moved a folder | `added` in [`names.rs`](../../../../core/crates/layerfs-content/src/merge/serial/names.rs) |
+| A name both sides rebound binds a folder on any side, or its decision writes a file | `collide` |
+
+The walk of ours keeps its records under its own kinds (offset by `1 << 8`).
+The stopped walk's records stay in the caller's scope until it is released,
+and its work (`decided`, `work`, `naming`) counts in the outcome. The worst
+case is the probe, theirs' deciding pass up to the trigger, and today's walk
+of ours.
+
 ```text
  inode_changes(base, from), 256 serials per window
         |
+        v  per window: read into(s) for every s in one demand, then
+        |  prelocate the listing roots the window's changed directories
+        |  read (base and from where they differ, and into): <= 768 ids,
+        |  one demand, so each directory's reads send no locate (#355)
         v  for serial s:  b = base(s), f = from(s), i = into(s)
    i == f ------------------------------> nothing to do
    f is a directory --------------------> merge its names (name points)
@@ -47,8 +89,8 @@ are the same entry and their children decide
 | 1 | `o` same as `t`, or `o` same as `b` | theirs | — |
 | 2 | `t` same as `b` | ours (or absent) | — |
 | 3 | a `/.lww` rule matches the path | side with newer mtime, ours on a tie | — (`LwwDecision`) |
-| 4 | `o`, `t` regular files; base, ours, theirs all bounded text | `merge3` text | `content` (base present) or `add/add` (no base) when a hunk remains |
-| 5 | `o`, `t` regular files; base, ours or theirs not bounded text | ours | `binary` |
+| 4 | `o`, `t` regular files; base, ours, theirs all text within the merge's bounds | `merge3` text | `content` (base present) or `add/add` (no base) when a hunk remains |
+| 5 | `o`, `t` regular files; the first of base, ours, theirs that is not text within the bounds | ours | `binary` (not UTF-8, a NUL byte, or a base that is not a regular file) or `too_large` (past the bounds) |
 | 6 | one side a non-directory, the other absent | the kept side, with deletion markers if text | `modify/delete` (ours kept) or `delete/modify` |
 | 7 | anything else (kinds disagree) | ours if present, else theirs | `type` |
 
@@ -56,6 +98,31 @@ are the same entry and their children decide
 root. In a bounded merge (the publication lane) bytes are compared only up
 to `MAXIMUM_TEXT_BYTES`; larger files compare by root, so the lane's hold
 does not grow with file size.
+
+The merge's bounds (#1265): before the lane a side may hold
+`MAXIMUM_MERGE_TEXT_BYTES` (8 MiB), and a side past 1 MiB at most
+`MAXIMUM_MERGE_TEXT_LINES` (2^18 + 1 lines); in the lane,
+`MAXIMUM_TEXT_BYTES` (1 MiB). A side the lane
+cannot merge but the merge before it could is not a conflict: the Commit is
+refused `LaneText`, nothing is published, and the next Commit decides it
+before the lane: it merges the file, or reports its conflict (`binary`,
+`too_large`). A table of more than 4,096 cells compares lines by number,
+one hash of each line, so its time grows with its cells, not with how long
+the lines are; a smaller table compares lines directly, and its other
+side's lines at most 64 times each. A side too large to read whole is
+judged text by its first 8,000 bytes, as git does: a large binary stays
+`binary`. `merge3` indexes the lines of each side at their byte offsets, 4
+bytes a line, matches the base to each side into a table of 4 bytes a base
+line without holding the operations, and sizes the merged text before it
+writes it, so its memory is the three inputs, the merged text, the lines a
+conflict copies into its hunk, 4 bytes a line of each side and 4 more a
+base line for each of its two matches. While it matches a side past one
+table it also holds, and frees before the next side, a map with one entry
+per distinct line, a few dozen bytes each: the largest part per line.
+With both bounds no merge holds more
+than the costliest one before #1265: `merge_text_cost` measures every shape
+at both bounds and holds them to the 180 MiB that 1 MiB of empty lines took
+then.
 
 ## Last writer wins
 
@@ -65,7 +132,7 @@ come from one side: `RulesFrom::Ours` for `branch.merge`,
 
 | Syntax | Meaning |
 | --- | --- |
-| `#` | comment |
+| `#` at the start of a line | comment. As in gitignore, a `#` later in a line is part of the pattern, so `*.json # note` matches nothing; a `branch.merge` Conflict names such rules in its message and as `lwwComments` (#1149) |
 | `!pattern` | negates: clears an earlier match |
 | trailing `/` | ignored |
 | pattern containing `/` | anchored at the root |
@@ -127,19 +194,37 @@ else by breadth-first `locate` ([Compare and merge](README.md#naming-changed-ino
 
 ## Metadata
 
-A serial both sides changed merges mode and mtime field by field
-([`metadata.rs`](../../../../core/crates/layerfs-content/src/merge/decide/metadata.rs)):
+A serial both sides changed merges its metadata key by key
+([`metadata.rs`](../../../../core/crates/layerfs-content/src/merge/decide/metadata.rs),
+[`attribute/merge.rs`](../../../../core/crates/layerfs-content/src/filesystem/tree/attribute/merge.rs)):
 
-| Field changed by | Result |
+| Key changed by | Result |
 | --- | --- |
 | neither / only `into` | `into`'s value |
 | only `from` | `from`'s value |
-| both | the decided entry's value |
+| both, the same way | that value |
+| both, two ways | the decided entry's value |
 
-Modes changed differently on both sides of a non-directory are a `mode`
-conflict. Metadata is compared decoded, so root and inline forms of equal
-metadata are no change. A stored form that already holds the merged fields
-is reused; otherwise a new form is written in the decided entry's form.
+Metadata is compared as the whole attribute set (`same_inode`), so root and
+inline forms of equal metadata are no change and an opaque attribute change
+is a change. Mode and mtime are compared decoded; every other key by its
+value root, which is canonical, and a removed key is a change like any
+other (#1395). On a non-directory, modes changed two ways are a `mode`
+conflict, and any other key changed two ways is one `attribute` conflict at
+the path; an mtime changed two ways is no conflict.
+
+When every side's metadata is an inline row, only mode and mtime merge,
+with no read. When any side keeps a tree, the distinct root pages of base,
+ours, theirs and the decided entry are read in one batch, and one walk of
+the trees in key order, one leaf of each at a time, finds each tree's mode
+and mtime and merges every other key; equal trees and each distinct mode or
+mtime value are read once, and no root page is read twice. A stored form
+that already holds the merged fields and keys is kept (the decided
+entry's, then ours, then theirs); otherwise an inline row when the decided
+entry's form is inline and no other key is kept; otherwise one canonical
+tree is built, from the kept keys the walk held (up to 64), or by walking
+the trees again for more. Value roots of other keys move by identity and
+are never read.
 
 ## Branch merge timestamps
 
@@ -148,14 +233,54 @@ destination's visible tree with the clean result after conflict and LWW decision
 changed contents, including a file that replaces different contents at an
 existing name. A retained inode with identical bytes keeps its destination
 mtime, and its resolved mode and other attributes carry through. Hard links
-share one timestamp. The timestamp pass skips equal inode and directory pages,
+share one timestamp. A folder follows the same rule: a retained folder
+whose listing is unchanged (its content root equal to the destination's,
+so the same names bind the same inode serials) keeps its destination
+mtime, with its mode carried through, whatever time the source gave it.
+A folder whose listing changed keeps the merged result's time, the one
+[Metadata](#metadata) decided: it is not stamped with the merge clock,
+which is for file contents. So a Branch whose only changes are `touch`ed
+files and folders, times a Commit saves (layerfs-project#387), publishes as
+no change, and a divergent merge of it changes nothing in the destination.
+An advance that brings no file contents still fast-forwards to the incoming
+node, its times included ([`branch.merge`](../../api/sdk/branch.md#branchmerge)).
+The timestamp pass skips equal inode and directory pages,
 keeps its work in bounded merge records, and rewrites metadata with the
-existing inode formats. [Timestamp construction](../../../../core/crates/layerfs-content/src/merge/branch_time.rs)
+existing inode formats. With `/.lww` rules, the restamp of files ours
+changed reads the base→ours, ours→result and base→theirs inode differences
+in one serial order and looks no serial up. [Timestamp construction](../../../../core/crates/layerfs-content/src/merge/branch_time.rs)
+
+The stamp is the caller's wall clock, advanced past any later time a
+changed file already holds, never a time derived from the sides: output
+built after both heads were saved (a target kept in another Branch or
+outside LayerFS) must still look older than a source the merge changed.
+The merge result is therefore deterministic in its files, not in its root:
+two merges of the same sides give the same bindings, bytes and modes, and
+differ only in the times of the inodes this pass stamped. `commit.diff`
+lists a path whose only difference is its time as `mtime` with
+`content: false` ([Commit diff](../../api/sdk/commit.md#commitdiff)).
+
+`branch.publish` runs the same pass against `main`'s head with the
+publication clock (`stamp_publication`). It also keeps `main`'s time where
+a byte-identical file with one link, or a folder with the same listing,
+replaced the inode at a path. `verify_publication_times`, the Store audit's
+check of a published root against its source Commit, accepts exactly
+these differences: the same inodes, each differing at most in its mtime,
+folders included.
+
+With `/.lww` rules, the pass also names the derived artifacts among the
+changed files: a full walk of base against the result
+(`collect_derived_serials`) that enters every folder. On PostgreSQL each
+window of a listing (64 names) first locates its folders' listings, both
+sides, in one demand (`ChangeWalk::prelocating`, the `prelocate` port as
+in the merge walk, #355), so the walk sends a locate per window, not per
+folder.
 
 ## Conflict markers
 
 `merge3` is a three-way line merge ([`text.rs`](../../../../core/crates/layerfs-content/src/merge/decide/text.rs)). Base lines
-matched on both sides (`match_lines`) split the texts into chunks.
+matched on both sides, by the mapping `match_lines` gives at 4 bytes an
+entry, split the texts into chunks.
 
 ```text
  chunk changed on one side      -> that side's lines
@@ -210,24 +335,39 @@ consumer.
       |
  merge.update  update_filesystem_streamed_backed(into, plan rows)
       v
-   MergeOutcome { root, conflicts, lww, rules, verdicts, decided, work, hinted, naming }
+   MergeOutcome { root, conflicts, lww, rules, verdicts, decided, work, hinted, naming, walked }
 ```
 
 | Part | Rule | Source |
 | --- | --- | --- |
 | Plan | Values, fresh serials and changed names as point records keyed by serial and name. | [`build.rs`](../../../../core/crates/layerfs-content/src/merge/plan/build.rs), [`rows.rs`](../../../../core/crates/layerfs-content/src/merge/plan/rows.rs) |
 | Fresh serials | From the caller's `fresh` callback; a file value keeps its source serial only when that cannot give one serial two values. A mounted Workspace that installs the result may still have the old serial held by its kernel (a cwd, an open descriptor): each request that names it answers ESTALE and the mount keeps serving ([kernel routes](../../engine/kernel-routes/fuse.md#requests-and-replies-request-attributesrs)). | [`build.rs`](../../../../core/crates/layerfs-content/src/merge/plan/build.rs), [`eval.rs`](../../../../engine/crates/layerfs-vfs/src/job/eval.rs) |
-| Spill | Runs of at most 60 KiB chunks; up to 8 MiB held in memory, then the caller's `IndexedConstructionBacking` records. Without records a `Resident` store is used. | [`spill.rs`](../../../../core/crates/layerfs-content/src/merge/plan/spill.rs) |
+| Spill | Runs of at most 60 KiB chunks; up to 8 MiB held in memory, then the caller's `IndexedConstructionBacking` records. Without records a `Resident` store is used. A second walk (a rerun) adds `1 << 8` to each kind. | [`spill.rs`](../../../../core/crates/layerfs-content/src/merge/plan/spill.rs) |
 | Result | One backed update of `into`, the same canonical producer and route as a Workspace Commit. No plan rows: `into`'s root unchanged. | [`build.rs`](../../../../core/crates/layerfs-content/src/merge/plan/build.rs) |
-| Outcome | Conflicts and `.lww` decisions sorted by path; `clean()` is true when there are no conflicts. | [`roots.rs`](../../../../core/crates/layerfs-content/src/merge/roots.rs), [`outcome.rs`](../../../../core/crates/layerfs-content/src/merge/outcome.rs) |
+| Outcome | Conflicts sorted by path, then kind (`mode`, then `attribute`, last), then hunks; `.lww` decisions by path, then rule. `clean()` is true when there are no conflicts. | [`roots.rs`](../../../../core/crates/layerfs-content/src/merge/roots.rs), [`outcome.rs`](../../../../core/crates/layerfs-content/src/merge/outcome.rs) |
 
 Callers in the engine:
 
 | Caller | `decide_from` | `rules_from` | `bound` | records |
 | --- | --- | --- | --- | --- |
-| `branch.merge` | `Ours` | `Ours` | none | merge records |
-| Commit merge before the lane (`merge_candidate`) | `Ours` | `Theirs` | none | merge records |
+| `branch.merge` | `Smaller` | `Ours` | none | merge records |
+| Commit merge before the lane (`merge_candidate`) | `Smaller` | `Theirs` | none | merge records |
 | Commit merge in the publication lane (`merge_in_lane`) | `Theirs` | `Theirs` | `LANE_MERGE_PATHS` (1,024) | none |
+
+Merge records are one operation's working state, kept by the process doing
+the work and never sent to the Store (`Store::merge_records`,
+[`merge_records.rs`](../../../../engine/crates/layerfs-persistence/src/storage/merge_records.rs)):
+in memory up to `RESIDENT_BYTES` (8 MiB), then in a private, nameless SQLite
+file of that one operation in the folder of the process's overlay template,
+which goes with the operation; a merge costs the Store no transaction on
+either engine. Four operations use them, at five call sites:
+
+| Call | Records for |
+| --- | --- |
+| `branch.merge` | the merge of the roots, then the time stamps of the merged root (`branch.merge.time`) |
+| `branch.merge` with merge units | reverting each unit to the side it takes (`merge_units`, `units.revert`) |
+| Commit merge before the lane (`merge_candidate`) | the merge of the roots |
+| `branch.publish` | the time stamps of the published root (`branch.publish.time`) |
 
 ## Revert
 
